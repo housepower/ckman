@@ -2,7 +2,6 @@ package dm8
 
 import (
 	"encoding/json"
-	"fmt"
 	"strings"
 	"time"
 
@@ -117,9 +116,8 @@ func (mp *DM8Persistent) ensureSchema(models []interface{}) error {
 		}
 
 		// 表已存在:补缺失的列
-		cols, err := mp.upperNameSet(fmt.Sprintf(
-			"SELECT COLUMN_NAME FROM USER_TAB_COLUMNS WHERE TABLE_NAME = UPPER('%s')",
-			strings.ReplaceAll(table, "'", "''")))
+		cols, err := mp.upperNameSet(
+			"SELECT COLUMN_NAME FROM USER_TAB_COLUMNS WHERE TABLE_NAME = UPPER(?)", table)
 		if err != nil {
 			return errors.Wrapf(err, "list columns of %s", table)
 		}
@@ -133,9 +131,8 @@ func (mp *DM8Persistent) ensureSchema(models []interface{}) error {
 		}
 
 		// 表已存在:补缺失的索引(仅 tag 显式定义的;主键等隐式索引不管)
-		idxs, err := mp.upperNameSet(fmt.Sprintf(
-			"SELECT INDEX_NAME FROM USER_INDEXES WHERE TABLE_NAME = UPPER('%s')",
-			strings.ReplaceAll(table, "'", "''")))
+		idxs, err := mp.upperNameSet(
+			"SELECT INDEX_NAME FROM USER_INDEXES WHERE TABLE_NAME = UPPER(?)", table)
 		if err != nil {
 			return errors.Wrapf(err, "list indexes of %s", table)
 		}
@@ -152,8 +149,8 @@ func (mp *DM8Persistent) ensureSchema(models []interface{}) error {
 }
 
 // upperNameSet 执行只返回单列名字的查询,结果统一转大写去空白放进 set,供大小写无关比较。
-func (mp *DM8Persistent) upperNameSet(query string) (map[string]bool, error) {
-	rows, err := mp.Client.Raw(query).Rows()
+func (mp *DM8Persistent) upperNameSet(query string, args ...interface{}) (map[string]bool, error) {
+	rows, err := mp.Client.Raw(query, args...).Rows()
 	if err != nil {
 		return nil, err
 	}

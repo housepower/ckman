@@ -62,7 +62,7 @@ func (r *Rebalancer) fetchTableMetadata() error {
 	if conn == nil {
 		return fmt.Errorf("[rebalance]can't get connection: %s", r.Hosts[0])
 	}
-	query := fmt.Sprintf("SELECT engine, engine_full FROM system.tables WHERE database = '%s' AND table = '%s'", r.Database, r.Table)
+	query := fmt.Sprintf("SELECT engine, engine_full FROM system.tables WHERE database = '%s' AND table = '%s'", common.EscapeSQLString(r.Database), common.EscapeSQLString(r.Table))
 	log.Logger.Debugf("[rebalance]query:%s", query)
 	rows, err := conn.Query(query)
 	if err != nil {
@@ -78,7 +78,7 @@ func (r *Rebalancer) fetchTableMetadata() error {
 	log.Logger.Infof("[rebalance]table: %s.%s, engine: %s, engine_full:%s", r.Database, r.Table, r.Engine, r.EngineFull)
 
 	if strings.Contains(r.Engine, "Replacing") {
-		query = fmt.Sprintf("SELECT name FROM system.columns WHERE (database = '%s') AND (table = '%s') AND (is_in_sorting_key = 1)", r.Database, r.Table)
+		query = fmt.Sprintf("SELECT name FROM system.columns WHERE (database = '%s') AND (table = '%s') AND (is_in_sorting_key = 1)", common.EscapeSQLString(r.Database), common.EscapeSQLString(r.Table))
 		log.Logger.Debugf("[rebalance]query:%s", query)
 		rows, err := conn.Query(query)
 		if err != nil {
@@ -98,9 +98,9 @@ func (r *Rebalancer) fetchTableMetadata() error {
 
 	var countQuery string
 	if strings.Contains(r.Engine, "Replacing") {
-		countQuery = fmt.Sprintf("SELECT count() FROM (SELECT DISTINCT %s FROM cluster('%s', '%s.%s') FINAL)", strings.Join(r.SortingKey, ","), r.Cluster, r.Database, r.Table)
+		countQuery = fmt.Sprintf("SELECT count() FROM (SELECT DISTINCT %s FROM cluster('%s', '%s.%s') FINAL)", strings.Join(r.SortingKey, ","), common.EscapeSQLString(r.Cluster), common.EscapeSQLString(r.Database), common.EscapeSQLString(r.Table))
 	} else {
-		countQuery = fmt.Sprintf("SELECT count() FROM cluster('%s', '%s.%s')", r.Cluster, r.Database, r.Table)
+		countQuery = fmt.Sprintf("SELECT count() FROM cluster('%s', '%s.%s')", common.EscapeSQLString(r.Cluster), common.EscapeSQLString(r.Database), common.EscapeSQLString(r.Table))
 	}
 	log.Logger.Debugf("query: %s", countQuery)
 	rows, err = conn.Query(countQuery)

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/housepower/ckman/common"
 	"github.com/housepower/ckman/model"
 )
 
@@ -41,7 +42,7 @@ func (s *S3) BackupSQL(database, table, partition, key string) string {
 		sb.WriteString(fmt.Sprintf(" PARTITION '%s'", escapeSQLLiteral(partition)))
 	}
 	sb.WriteString(fmt.Sprintf(" TO S3('%s/%s/%s', '%s', '%s')",
-		s.cfg.Endpoint, s.cfg.Bucket, key,
+		common.EscapeSQLString(s.cfg.Endpoint), common.EscapeSQLString(s.cfg.Bucket), common.EscapeSQLString(key),
 		escapeSQLLiteral(s.cfg.AccessKeyID),
 		escapeSQLLiteral(s.cfg.SecretAccessKey)))
 	sb.WriteString(backupSettings(s.compression))
@@ -54,7 +55,7 @@ func (s *S3) RestoreSQL(database, table, partition, key string) string {
 		sb.WriteString(fmt.Sprintf(" PARTITION '%s'", escapeSQLLiteral(partition)))
 	}
 	sb.WriteString(fmt.Sprintf(" FROM S3('%s/%s/%s', '%s', '%s')",
-		s.cfg.Endpoint, s.cfg.Bucket, key,
+		common.EscapeSQLString(s.cfg.Endpoint), common.EscapeSQLString(s.cfg.Bucket), common.EscapeSQLString(key),
 		escapeSQLLiteral(s.cfg.AccessKeyID),
 		escapeSQLLiteral(s.cfg.SecretAccessKey)))
 	sb.WriteString(restoreSettings())
@@ -81,5 +82,5 @@ func (s *S3) CheckPartition(host, keyPrefix string, pathInfo map[string]model.Pa
 }
 
 func escapeSQLLiteral(s string) string {
-	return strings.ReplaceAll(s, "'", "''")
+	return common.EscapeSQLString(s)
 }

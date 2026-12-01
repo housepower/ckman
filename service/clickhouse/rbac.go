@@ -31,13 +31,6 @@ var rbacIdentRe = regexp.MustCompile(`^[a-zA-Z0-9_]+$`)
 
 func validRbacIdent(s string) bool { return rbacIdentRe.MatchString(s) }
 
-// escapeSQLString 转义 CH 字符串字面量
-func escapeSQLString(s string) string {
-	s = strings.ReplaceAll(s, `\`, `\\`)
-	s = strings.ReplaceAll(s, `'`, `\'`)
-	return s
-}
-
 var rbacReservedUsers = map[string]bool{"default": true}
 
 func IsReservedRbacUser(name string) bool {
@@ -78,7 +71,7 @@ func buildGrantSQL(cluster, name, access string) RbacStmts {
 	switch access {
 	case model.RbacAccessReadOnly:
 		return RbacStmts{Cluster: []string{
-			fmt.Sprintf("GRANT ON CLUSTER `%s` SELECT ON *.* TO `%s`", cluster, name),
+			fmt.Sprintf("GRANT ON CLUSTER `%s` SELECT ON *.* TO `%s`", escapeSQLIdentifier(cluster), escapeSQLIdentifier(name)),
 		}}
 	case model.RbacAccessReadWrite:
 		// 用 CURRENT GRANTS 而非 ALL: 授出的是引导账户(default)自己持有的权限。
@@ -87,8 +80,8 @@ func buildGrantSQL(cluster, name, access string) RbacStmts {
 		// 报 "necessary to have the grant ALL ON *.* WITH GRANT OPTION" 而失败。
 		// 代价是 CURRENT GRANTS 不能与 ON CLUSTER 共存, 只能逐节点执行。
 		return RbacStmts{PerNode: []string{
-			fmt.Sprintf("GRANT CURRENT GRANTS ON *.* TO `%s`", name),
-			fmt.Sprintf("REVOKE ACCESS MANAGEMENT ON *.* FROM `%s`", name),
+			fmt.Sprintf("GRANT CURRENT GRANTS ON *.* TO `%s`", escapeSQLIdentifier(name)),
+			fmt.Sprintf("REVOKE ACCESS MANAGEMENT ON *.* FROM `%s`", escapeSQLIdentifier(name)),
 		}}
 	}
 	return RbacStmts{}
@@ -115,12 +108,12 @@ func BuildCreateUserSQL(cluster string, req model.RbacUserCreateReq) (RbacStmts,
 	// OR REPLACE: ON CLUSTER 下若个别节点残留同名用户(local_directory),普通 CREATE 会在该节点
 	// 报 ACCESS_ENTITY_ALREADY_EXISTS(493) 导致集群状态不一致;OR REPLACE 强制各节点重建,保证一致。
 	createSQL := fmt.Sprintf("CREATE USER OR REPLACE `%s` ON CLUSTER `%s` IDENTIFIED BY '%s' HOST %s",
-		req.Name, cluster, escapeSQLString(req.Password), strings.Join(hostParts, ", "))
+		escapeSQLIdentifier(req.Name), escapeSQLIdentifier(cluster), escapeSQLString(req.Password), strings.Join(hostParts, ", "))
 	if req.Profile != "" {
 		if !validRbacIdent(req.Profile) {
 			return RbacStmts{}, fmt.Errorf("invalid profile name: %s", req.Profile)
 		}
-		createSQL += fmt.Sprintf(" SETTINGS PROFILE `%s`", req.Profile)
+		createSQL += fmt.Sprintf(" SETTINGS PROFILE `%s`", escapeSQLIdentifier(req.Profile))
 	}
 	grants := buildGrantSQL(cluster, req.Name, req.Access)
 	return RbacStmts{
@@ -136,21 +129,21 @@ func BuildAlterUserSQL(cluster, name string, req model.RbacUserAlterReq) (RbacSt
 	var out RbacStmts
 	if req.Password != "" {
 		out.Cluster = append(out.Cluster, fmt.Sprintf("ALTER USER `%s` ON CLUSTER `%s` IDENTIFIED BY '%s'",
-			name, cluster, escapeSQLString(req.Password)))
+			escapeSQLIdentifier(name), escapeSQLIdentifier(cluster), escapeSQLString(req.Password)))
 	}
 	if req.Profile != "" {
 		if !validRbacIdent(req.Profile) {
 			return RbacStmts{}, fmt.Errorf("invalid profile name: %s", req.Profile)
 		}
 		out.Cluster = append(out.Cluster, fmt.Sprintf("ALTER USER `%s` ON CLUSTER `%s` SETTINGS PROFILE `%s`",
-			name, cluster, req.Profile))
+			escapeSQLIdentifier(name), escapeSQLIdentifier(cluster), escapeSQLIdentifier(req.Profile)))
 	}
 	if req.Access != "" {
 		if req.Access != model.RbacAccessReadOnly && req.Access != model.RbacAccessReadWrite {
 			return RbacStmts{}, fmt.Errorf("invalid access: %s", req.Access)
 		}
 		// REVOKE ALL 走集群级, 先于节点级 GRANT 执行(见 RbacStmts 注释)
-		out.Cluster = append(out.Cluster, fmt.Sprintf("REVOKE ON CLUSTER `%s` ALL ON *.* FROM `%s`", cluster, name))
+		out.Cluster = append(out.Cluster, fmt.Sprintf("REVOKE ON CLUSTER `%s` ALL ON *.* FROM `%s`", escapeSQLIdentifier(cluster), escapeSQLIdentifier(name)))
 		grants := buildGrantSQL(cluster, name, req.Access)
 		out.Cluster = append(out.Cluster, grants.Cluster...)
 		out.PerNode = append(out.PerNode, grants.PerNode...)
@@ -165,7 +158,7 @@ func BuildDropUserSQL(cluster, name string) (string, error) {
 	if !validRbacIdent(name) {
 		return "", fmt.Errorf("invalid user name: %s", name)
 	}
-	return fmt.Sprintf("DROP USER IF EXISTS `%s` ON CLUSTER `%s`", name, cluster), nil
+	return fmt.Sprintf("DROP USER IF EXISTS `%s` ON CLUSTER `%s`", escapeSQLIdentifier(name), escapeSQLIdentifier(cluster)), nil
 }
 
 func BuildListUsersSQL(nameFilter string) (string, error) {
@@ -231,7 +224,7 @@ func BuildCreateProfileSQL(cluster string, req model.RbacProfileCreateReq) (stri
 		return "", err
 	}
 	// OR REPLACE: 同 CreateUser,避免个别节点残留同名 profile 导致 ON CLUSTER 报 493、集群不一致。
-	return fmt.Sprintf("CREATE SETTINGS PROFILE OR REPLACE `%s` ON CLUSTER `%s`%s", req.Name, cluster, clause), nil
+	return fmt.Sprintf("CREATE SETTINGS PROFILE OR REPLACE `%s` ON CLUSTER `%s`%s", escapeSQLIdentifier(req.Name), escapeSQLIdentifier(cluster), clause), nil
 }
 
 func BuildAlterProfileSQL(cluster string, req model.RbacProfileCreateReq) (string, error) {
@@ -245,14 +238,14 @@ func BuildAlterProfileSQL(cluster string, req model.RbacProfileCreateReq) (strin
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("ALTER SETTINGS PROFILE `%s` ON CLUSTER `%s`%s", req.Name, cluster, clause), nil
+	return fmt.Sprintf("ALTER SETTINGS PROFILE `%s` ON CLUSTER `%s`%s", escapeSQLIdentifier(req.Name), escapeSQLIdentifier(cluster), clause), nil
 }
 
 func BuildDropProfileSQL(cluster, name string) (string, error) {
 	if !validRbacIdent(name) {
 		return "", fmt.Errorf("invalid profile name: %s", name)
 	}
-	return fmt.Sprintf("DROP SETTINGS PROFILE IF EXISTS `%s` ON CLUSTER `%s`", name, cluster), nil
+	return fmt.Sprintf("DROP SETTINGS PROFILE IF EXISTS `%s` ON CLUSTER `%s`", escapeSQLIdentifier(name), escapeSQLIdentifier(cluster)), nil
 }
 
 func BuildListProfilesSQL(nameFilter string) (string, error) {

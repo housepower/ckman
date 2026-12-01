@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"runtime/debug"
-	"strings"
 	"sync"
 	"time"
 
@@ -250,9 +249,9 @@ func newRealExecutor(repo ExecRepo, chAdapter *ClickHouseAdapter) *Executor {
 		}
 		sql := fmt.Sprintf(
 			"SELECT coalesce(sum(rows),0), coalesce(sum(bytes_on_disk),0), count() FROM system.parts WHERE active=1 AND database='%s' AND `table`='%s' AND partition='%s'",
-			strings.ReplaceAll(db, "'", "''"),
-			strings.ReplaceAll(table, "'", "''"),
-			strings.ReplaceAll(partition, "'", "''"),
+			common.EscapeSQLString(db),
+			common.EscapeSQLString(table),
+			common.EscapeSQLString(partition),
 		)
 		rows, err := conn.Query(sql)
 		if err != nil {

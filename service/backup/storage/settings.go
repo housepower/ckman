@@ -3,6 +3,8 @@ package storage
 import (
 	"fmt"
 	"strings"
+
+	"github.com/housepower/ckman/common"
 )
 
 // backupSettings 生成 BACKUP TABLE … 末尾的 SETTINGS 子句。
@@ -19,7 +21,7 @@ import (
 func backupSettings(compression string) string {
 	var parts []string
 	if c := strings.TrimSpace(compression); c != "" {
-		parts = append(parts, fmt.Sprintf("compression_method='%s'", strings.ReplaceAll(c, "'", "''")))
+		parts = append(parts, fmt.Sprintf("compression_method='%s'", common.EscapeSQLString(c)))
 	}
 	parts = append(parts, "compression_level=6", "deduplicate_files=0")
 	return " SETTINGS " + strings.Join(parts, ", ")

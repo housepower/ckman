@@ -53,8 +53,8 @@ func TestS3_EscapesSingleQuoteInCredentials(t *testing.T) {
 	// AK/SK 含单引号必须转义，否则 BACKUP TABLE SQL 解析会断
 	s := NewS3(model.TargetS3{Endpoint: "http://x", Bucket: "b", AccessKeyID: "a'b", SecretAccessKey: "s'k"}, "")
 	out := s.BackupSQL("d", "t", "p", "p/d.t/h")
-	if strings.Count(out, "''") < 2 {
-		t.Fatalf("expected ' to be doubled, got: %s", out)
+	if !strings.Contains(out, `'a\'b'`) || !strings.Contains(out, `'s\'k'`) {
+		t.Fatalf("expected single quotes to be escaped, got: %s", out)
 	}
 }
 

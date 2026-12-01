@@ -244,7 +244,7 @@ func collectTableInfo(ctrlConn *common.Conn, hosts []string, rt model.RebalanceT
 	}
 
 	// Engine via control-plane conn (any host of the cluster works for system.tables).
-	engineQuery := fmt.Sprintf("SELECT engine FROM system.tables WHERE database = '%s' AND table = '%s'", rt.Database, rt.Table)
+	engineQuery := fmt.Sprintf("SELECT engine FROM system.tables WHERE database = '%s' AND table = '%s'", common.EscapeSQLString(rt.Database), common.EscapeSQLString(rt.Table))
 	log.Logger.Debugf(engineQuery)
 	if err := ctrlConn.QueryRow(engineQuery).Scan(&out.Engine); err != nil {
 		return out, errors.Wrapf(err, "query %s failed", engineQuery)
@@ -258,7 +258,7 @@ func collectTableInfo(ctrlConn *common.Conn, hosts []string, rt model.RebalanceT
   toUInt64(coalesce(sum(data_uncompressed_bytes), 0)),
   toUInt64(coalesce(sum(data_compressed_bytes), 0)),
   uniqExact(partition)
-FROM system.parts WHERE active AND database = '%s' AND table = '%s'`, rt.Database, rt.Table)
+FROM system.parts WHERE active AND database = '%s' AND table = '%s'`, common.EscapeSQLString(rt.Database), common.EscapeSQLString(rt.Table))
 	log.Logger.Debugf(shardQuery)
 	for idx, host := range hosts {
 		hostConn := common.GetConnection(host)

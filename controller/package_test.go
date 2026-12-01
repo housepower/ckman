@@ -1,10 +1,14 @@
 package controller
 
 import (
+	"bytes"
+	"mime/multipart"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/housepower/ckman/common"
 	"github.com/housepower/ckman/deploy"
 )
 
@@ -137,4 +141,90 @@ func TestRemovePackageFilesToleratesMissingFiles(t *testing.T) {
 	}
 
 	assertGone(t, dir, "clickhouse-common-static-23.3.9.55.x86_64.rpm")
+}
+
+func TestValidatePackageFilename(t *testing.T) {
+	valid := []string{
+		"clickhouse-server-24.8.9.95.x86_64.rpm",
+		"clickhouse-client_24.8.9.95_amd64.deb",
+		"clickhouse-common-static-24.8.9.95-amd64.tgz",
+	}
+	for _, name := range valid {
+		if err := validatePackageFilename(name); err != nil {
+			t.Errorf("valid package %q rejected: %v", name, err)
+		}
+	}
+
+	invalid := []string{
+		"../clickhouse-server-24.8.9.95.x86_64.rpm",
+		`..\clickhouse-server-24.8.9.95.x86_64.rpm`,
+		"clickhouse-server-24.8.9.95.sh",
+		"other-server-24.8.9.95.x86_64.rpm",
+		"clickhouse-server-24.8.9.95.x86_64.rpm;id",
+		"",
+	}
+	for _, name := range invalid {
+		if err := validatePackageFilename(name); err == nil {
+			t.Errorf("invalid package %q accepted", name)
+		}
+	}
+}
+
+func TestParserFormDataWritesValidatedPackage(t *testing.T) {
+	root := t.TempDir()
+	oldPkgPath := common.GetPkgPath()
+	common.SetPkgPath(root)
+	t.Cleanup(func() { common.SetPkgPath(oldPkgPath) })
+
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	part, err := writer.CreateFormFile(FormPackageFieldName, "clickhouse-server-24.8.9.95.x86_64.rpm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := part.Write([]byte("package content")); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	req := httptest.NewRequest("POST", "/api/v1/package", &body)
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	localFile, err := ParserFormData(req)
+	if err != nil {
+		t.Fatalf("ParserFormData returned error: %v", err)
+	}
+	want := filepath.Join(root, common.DefaultPackageDirectory, "clickhouse-server-24.8.9.95.x86_64.rpm")
+	if localFile != want {
+		t.Fatalf("localFile = %q, want %q", localFile, want)
+	}
+	content, err := os.ReadFile(localFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(content) != "package content" {
+		t.Fatalf("uploaded content = %q", content)
+	}
+}
+
+func TestParserFormDataRejectsUnsupportedPackage(t *testing.T) {
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	part, err := writer.CreateFormFile(FormPackageFieldName, "clickhouse-server-24.8.9.95.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := part.Write([]byte("not a package")); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	req := httptest.NewRequest("POST", "/api/v1/package", &body)
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	if _, err := ParserFormData(req); err == nil {
+		t.Fatal("expected unsupported package to be rejected")
+	}
 }

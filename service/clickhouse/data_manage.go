@@ -138,7 +138,7 @@ func (b *Back) Init() error {
 		toPartition := time.Now().AddDate(0, 0, b.b.DaysBefore*(-1)).Format("20060102")
 		// 获取表的所有分区，并按时间排序
 		query := fmt.Sprintf("SELECT DISTINCT partition FROM cluster('%s', system.parts) WHERE partition <= '%s' AND database = '%s' AND table = '%s' ORDER BY partition",
-			b.b.ClusterName, toPartition, b.b.Database, b.b.Table)
+			common.EscapeSQLString(b.b.ClusterName), common.EscapeSQLString(toPartition), common.EscapeSQLString(b.b.Database), common.EscapeSQLString(b.b.Table))
 		rows, err := b.c.ckConns[0].Query(query)
 		if err != nil {
 			return err
@@ -199,7 +199,7 @@ func (b *Back) Init() error {
 	} else if b.b.TargetType == model.BACKUP_LOCAL {
 		// 检查是否开启了allowed_path
 		log.Logger.Infof("[backup] check local path is allowed")
-		query := fmt.Sprintf("BACKUP TABLE system.one TO File('%s/system.one/')", b.b.Local.Path)
+		query := fmt.Sprintf("BACKUP TABLE system.one TO File('%s/system.one/')", common.EscapeSQLString(b.b.Local.Path))
 		for _, conn := range b.c.ckConns {
 			if err := conn.Exec(query); err != nil {
 				return fmt.Errorf("code: 36, message: Path '%s' is not allowed for backups, see the 'backups.allowed_path' configuration parameter", b.b.Local.Path)
@@ -216,11 +216,11 @@ func (b *Back) Prepare() error {
 		if partition.Status != model.BACKUP_PARTITION_STATUS_WAITING {
 			continue
 		}
-		pexpr := fmt.Sprintf(" partition = '%s' AND ", partition.Partition)
+		pexpr := fmt.Sprintf(" partition = '%s' AND ", common.EscapeSQLString(partition.Partition))
 		if partition.Partition == "all" {
 			pexpr = ""
 		}
-		query := fmt.Sprintf("SELECT sum(bytes_on_disk), sum(rows) FROM cluster('%s', system.parts) WHERE %s database = '%s' AND table = '%s' and active = '1'", b.b.ClusterName, pexpr, b.b.Database, b.b.Table)
+		query := fmt.Sprintf("SELECT sum(bytes_on_disk), sum(rows) FROM cluster('%s', system.parts) WHERE %s database = '%s' AND table = '%s' and active = '1'", common.EscapeSQLString(b.b.ClusterName), pexpr, common.EscapeSQLString(b.b.Database), common.EscapeSQLString(b.b.Table))
 		log.Logger.Infof("query: %s", query)
 		err := b.c.ckConns[0].QueryRow(query).Scan(&b.b.Partitions[i].Size, &b.b.Partitions[i].Rows)
 		if err != nil {
@@ -237,11 +237,11 @@ func (b *Back) Prepare() error {
 				continue
 			}
 			fileNum := 0
-			pexpr := fmt.Sprintf(" partition = '%s' AND ", partition.Partition)
+			pexpr := fmt.Sprintf(" partition = '%s' AND ", common.EscapeSQLString(partition.Partition))
 			if partition.Partition == "all" {
 				pexpr = ""
 			}
-			query := fmt.Sprintf("SELECT path FROM system.parts WHERE %s database = '%s' AND table = '%s' and active = '1'", pexpr, b.b.Database, b.b.Table)
+			query := fmt.Sprintf("SELECT path FROM system.parts WHERE %s database = '%s' AND table = '%s' and active = '1'", pexpr, common.EscapeSQLString(b.b.Database), common.EscapeSQLString(b.b.Table))
 			log.Logger.Infof("query: %s", query)
 			b.wg.Add(len(b.c.ckConns))
 			var lastErr error
@@ -373,20 +373,20 @@ func (b *Back) BackupData() error {
 			go func(conn *common.Conn) {
 				defer b.wg.Done()
 				var key, sql string
-				sql = fmt.Sprintf("BACKUP TABLE `%s`.`%s` ", b.b.Database, b.b.Table)
+				sql = fmt.Sprintf("BACKUP TABLE `%s`.`%s` ", common.EscapeSQLIdentifier(b.b.Database), common.EscapeSQLIdentifier(b.b.Table))
 				if partition.Partition != "all" {
-					sql += fmt.Sprintf(" PARTITION '%s'", partition.Partition)
+					sql += fmt.Sprintf(" PARTITION '%s'", common.EscapeSQLString(partition.Partition))
 				}
 				key = fmt.Sprintf("%s/%s.%s/%s",
 					partition.Partition, b.b.Database, b.b.Table, conn.Host())
 				if b.b.TargetType == model.BACKUP_S3 {
 					sql += fmt.Sprintf(" TO S3('%s/%s/%s', '%s', '%s')",
-						b.b.S3.Endpoint, b.b.S3.Bucket, key, b.b.S3.AccessKeyID, b.b.S3.SecretAccessKey)
+						common.EscapeSQLString(b.b.S3.Endpoint), common.EscapeSQLString(b.b.S3.Bucket), common.EscapeSQLString(key), common.EscapeSQLString(b.b.S3.AccessKeyID), common.EscapeSQLString(b.b.S3.SecretAccessKey))
 				} else if b.b.TargetType == model.BACKUP_LOCAL {
-					sql += fmt.Sprintf(" TO File('%s/%s')", b.b.Local.Path, key)
+					sql += fmt.Sprintf(" TO File('%s/%s')", common.EscapeSQLString(b.b.Local.Path), common.EscapeSQLString(key))
 				}
 
-				sql += fmt.Sprintf(" SETTINGS compression_method='%s', compression_level=6", b.b.Compression)
+				sql += fmt.Sprintf(" SETTINGS compression_method='%s', compression_level=6", common.EscapeSQLString(b.b.Compression))
 				if common.CompareClickHouseVersion(b.conf.Version, "23.1.1.3077") >= 0 {
 					sql += ", deduplicate_files = 0"
 				}
@@ -427,17 +427,17 @@ func (b *Back) RestoreData() error {
 			go func(conn *common.Conn) {
 				defer b.wg.Done()
 				var key, sql string
-				sql = fmt.Sprintf("RESTORE TABLE `%s`.`%s` ", b.b.Database, b.b.Table)
+				sql = fmt.Sprintf("RESTORE TABLE `%s`.`%s` ", common.EscapeSQLIdentifier(b.b.Database), common.EscapeSQLIdentifier(b.b.Table))
 				if partition.Partition != "all" {
-					sql += fmt.Sprintf(" PARTITION '%s'", partition.Partition)
+					sql += fmt.Sprintf(" PARTITION '%s'", common.EscapeSQLString(partition.Partition))
 				}
 				key = fmt.Sprintf("%s/%s.%s/%s",
 					partition.Partition, b.b.Database, b.b.Table, conn.Host())
 				if b.b.TargetType == model.BACKUP_S3 {
 					sql += fmt.Sprintf(" FROM S3('%s/%s/%s', '%s', '%s')",
-						b.b.S3.Endpoint, b.b.S3.Bucket, key, b.b.S3.AccessKeyID, b.b.S3.SecretAccessKey)
+						common.EscapeSQLString(b.b.S3.Endpoint), common.EscapeSQLString(b.b.S3.Bucket), common.EscapeSQLString(key), common.EscapeSQLString(b.b.S3.AccessKeyID), common.EscapeSQLString(b.b.S3.SecretAccessKey))
 				} else if b.b.TargetType == model.BACKUP_LOCAL {
-					sql += fmt.Sprintf(" FROM File('%s/%s')", b.b.Local.Path, key)
+					sql += fmt.Sprintf(" FROM File('%s/%s')", common.EscapeSQLString(b.b.Local.Path), common.EscapeSQLString(key))
 				}
 
 				sql += " SETTINGS allow_non_empty_tables=true"
@@ -507,7 +507,7 @@ func (b *Back) Close() error {
 				continue
 			}
 			for _, conn := range b.c.ckConns {
-				query := fmt.Sprintf("ALTER TABLE `%s`.`%s` DROP PARTITION '%s'", b.b.Database, b.b.Table, partition.Partition)
+				query := fmt.Sprintf("ALTER TABLE `%s`.`%s` DROP PARTITION '%s'", common.EscapeSQLIdentifier(b.b.Database), common.EscapeSQLIdentifier(b.b.Table), common.EscapeSQLString(partition.Partition))
 				log.Logger.Infof("host %s: query: %s", conn.Host(), query)
 				_ = conn.Exec(query)
 			}

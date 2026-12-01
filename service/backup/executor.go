@@ -515,7 +515,7 @@ func (realStages) Backup(ctx context.Context, e *Executor, runID string) error {
 			go func() {
 				key := storage.JoinRunKey(run.StoragePrefix, p.Partition, run.Database, run.Table, c.host)
 				sql := fmt.Sprintf("BACKUP TABLE `%s`.`%s`%s",
-					run.Database, run.Table,
+					common.EscapeSQLIdentifier(run.Database), common.EscapeSQLIdentifier(run.Table),
 					e.storage.BackupSQL(run.Database, run.Table, p.Partition, key))
 				ch <- result{c.host, e.execSQL(c.host, sql)}
 			}()
@@ -587,7 +587,7 @@ func (realStages) Restore(ctx context.Context, e *Executor, runID string) error 
 			go func() {
 				key := storage.JoinRunKey(run.StoragePrefix, p.Partition, run.Database, run.Table, c.host)
 				sql := fmt.Sprintf("RESTORE TABLE `%s`.`%s`%s SETTINGS allow_non_empty_tables=true",
-					run.Database, run.Table,
+					common.EscapeSQLIdentifier(run.Database), common.EscapeSQLIdentifier(run.Table),
 					e.storage.RestoreSQL(run.Database, run.Table, p.Partition, key))
 				ch <- result{c.host, e.execSQL(c.host, sql)}
 			}()
@@ -705,7 +705,7 @@ func (realStages) Close(ctx context.Context, e *Executor, runID string) error {
 		}
 		for _, c := range e.conns {
 			sql := fmt.Sprintf("ALTER TABLE `%s`.`%s` DROP PARTITION '%s'",
-				run.Database, run.Table, strings.ReplaceAll(p.Partition, "'", "''"))
+				common.EscapeSQLIdentifier(run.Database), common.EscapeSQLIdentifier(run.Table), common.EscapeSQLString(p.Partition))
 			if err := e.execSQL(c.host, sql); err != nil {
 				dropErrs = append(dropErrs, fmt.Errorf("[%s][%s] %w", c.host, p.Partition, err))
 			}

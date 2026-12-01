@@ -87,10 +87,10 @@ func GetLogicSchema(conn *common.Conn, logicName, clusterName string, replica bo
 	}
 	tbNameFilter := ""
 	if database != "" {
-		tbNameFilter += fmt.Sprintf(" AND (t2.database = '%s')", database)
+		tbNameFilter += fmt.Sprintf(" AND (t2.database = '%s')", escapeSQLString(database))
 	}
 	if tableName != "" {
-		tbNameFilter += fmt.Sprintf(" AND (t2.localtbl = '%s')", tableName)
+		tbNameFilter += fmt.Sprintf(" AND (t2.localtbl = '%s')", escapeSQLString(tableName))
 	}
 	query := fmt.Sprintf(`SELECT
     t1.database AS db,
@@ -108,7 +108,7 @@ INNER JOIN
         create_table_query AS logicsql
     FROM system.tables
     WHERE (engine = 'Distributed') AND match(create_table_query, 'Distributed.*\'%s\'')
-) AS t2 ON (t1.database = t2.database) AND (t1.name = t2.localtbl)%s`, logicName, logicName, tbNameFilter)
+) AS t2 ON (t1.database = t2.database) AND (t1.name = t2.localtbl)%s`, escapeSQLString(logicName), escapeSQLString(logicName), tbNameFilter)
 	log.Logger.Debugf("query:%s", query)
 	rows, err := conn.Query(query)
 	if err != nil {
@@ -124,7 +124,7 @@ INNER JOIN
 		}
 		if database != "default" {
 			if !common.ArraySearch(database, databases) {
-				dbsql := fmt.Sprintf("CREATE DATABASE IF NOT EXISTS `%s` ON CLUSTER `%s`", database, clusterName)
+				dbsql := fmt.Sprintf("CREATE DATABASE IF NOT EXISTS `%s` ON CLUSTER `%s`", escapeSQLIdentifier(database), escapeSQLIdentifier(clusterName))
 				dbsqls = append(dbsqls, dbsql)
 			}
 		}
@@ -135,6 +135,14 @@ INNER JOIN
 		} else {
 			localsql = expr.ReplaceAllString(localsql, engine)
 		}
+		for _, ident := range []string{database, localtbl, logictbl, clusterName} {
+			if !validRbacIdent(ident) {
+				return nil, fmt.Errorf("invalid SQL identifier %q", ident)
+			}
+		}
+		quotedDatabase := "`" + escapeSQLIdentifier(database) + "`"
+		quotedLocalTable := "`" + escapeSQLIdentifier(localtbl) + "`"
+		quotedCluster := "`" + escapeSQLIdentifier(clusterName) + "`"
 		replaceTmpl := map[string]interface{}{
 			"database":    database,
 			"localtbl":    localtbl,
@@ -146,8 +154,8 @@ INNER JOIN
 		}
 		localsqls = append(localsqls, localsql)
 
-		distsql := fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s.dist_%s ON CLUSTER %s AS %s.%s ENGINE = Distributed(%s, %s, %s, rand())`,
-			database, localtbl, clusterName, database, localtbl, clusterName, database, localtbl)
+		distsql := fmt.Sprintf("CREATE TABLE IF NOT EXISTS %s.`dist_%s` ON CLUSTER %s AS %s.%s ENGINE = Distributed(%s, %s, %s, rand())",
+			quotedDatabase, escapeSQLIdentifier(localtbl), quotedCluster, quotedDatabase, quotedLocalTable, quotedCluster, quotedDatabase, quotedLocalTable)
 		distsqls = append(distsqls, distsql)
 
 		if err = common.ReplaceTemplateString(&logicsql, replaceTmpl); err != nil {

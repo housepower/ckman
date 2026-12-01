@@ -38,7 +38,7 @@ func GetCkClusterConfig(conf *model.CKManClickHouseConfig) (string, error) {
 	// QueryInfoAll:行数 = 集群节点数。这是集群拓扑(conf.Hosts/conf.Shards)的权威来源,
 	// 结果必须完整 —— 截断意味着拓扑丢失,比指标缺失更基础。现实中节点数很难到 1 万,
 	// 但拓扑不该依赖"量级够小"这种巧合。
-	value, err := service.QueryInfoAll(fmt.Sprintf("SELECT cluster, shard_num, replica_num, host_name, host_address FROM system.clusters WHERE cluster='%s' ORDER BY cluster, shard_num, replica_num", conf.Cluster))
+	value, err := service.QueryInfoAll(fmt.Sprintf("SELECT cluster, shard_num, replica_num, host_name, host_address FROM system.clusters WHERE cluster='%s' ORDER BY cluster, shard_num, replica_num", escapeSQLString(conf.Cluster)))
 	if err != nil {
 		return model.E_DATA_SELECT_FAILED, err
 	}
@@ -87,7 +87,7 @@ func GetCkClusterConfig(conf *model.CKManClickHouseConfig) (string, error) {
 
 	if loopback {
 		var realHost string
-		query := fmt.Sprintf("SELECT host_address FROM system.clusters WHERE cluster='%s' AND host_name = '%s'", conf.Cluster, lbhostName)
+		query := fmt.Sprintf("SELECT host_address FROM system.clusters WHERE cluster='%s' AND host_name = '%s'", escapeSQLString(conf.Cluster), escapeSQLString(lbhostName))
 
 		hosts, err := common.GetShardAvaliableHosts(conf)
 		if err != nil {
@@ -280,7 +280,7 @@ func buildTableMetricsPartsQuery(cluster, dbs, version string) string {
 	if common.CompareClickHouseVersion(version, tableMetricsIndexMinVersion) >= 0 {
 		selects += ", sum(secondary_indices_uncompressed_bytes) AS index_uncompressed, sum(secondary_indices_compressed_bytes) AS index_compressed"
 	}
-	return fmt.Sprintf("SELECT %s FROM cluster('%s', system.parts) WHERE (database in ('%s')) AND (active = '1') GROUP BY table, database;", selects, cluster, dbs)
+	return fmt.Sprintf("SELECT %s FROM cluster('%s', system.parts) WHERE (database in ('%s')) AND (active = '1') GROUP BY table, database;", selects, escapeSQLString(cluster), dbs)
 }
 
 func GetCkTableMetrics(conf *model.CKManClickHouseConfig, database string, cols []string) (map[string]*model.CkTableMetrics, error) {
@@ -306,7 +306,7 @@ func GetCkTableMetrics(conf *model.CKManClickHouseConfig, database string, cols 
 		}
 	}
 
-	dbs := strings.Join(databases, "','")
+	dbs := strings.Join(escapeSQLStrings(databases), "','")
 	var query string
 	var value [][]interface{}
 
@@ -338,7 +338,7 @@ func GetCkTableMetrics(conf *model.CKManClickHouseConfig, database string, cols 
 
 	// get readwrite_status
 	if common.ArraySearch("is_readonly", cols) || len(cols) == 0 {
-		query = fmt.Sprintf("select table, is_readonly, database from cluster('%s', system.replicas) where database in ('%s')", conf.Cluster, dbs)
+		query = fmt.Sprintf("select table, is_readonly, database from cluster('%s', system.replicas) where database in ('%s')", escapeSQLString(conf.Cluster), dbs)
 		// QueryInfoAll:本查询每张副本表(每个节点)一行,行数随表数增长。
 		// QueryInfo 会静默截断在 1 万行,靠后的表读写状态恒为"正常",真 readonly 也看不出来。
 		value, err = service.QueryInfoAll(query)
@@ -376,7 +376,7 @@ func GetCkTableMetrics(conf *model.CKManClickHouseConfig, database string, cols 
 //     一份相同列定义,cluster() 会把它们全部 union 进来,count() 会累加导致多 shard
 //     列数翻倍;uniqExact(name) 取 distinct 列名个数,无论几个节点都等于真实列数。
 func getCkTableMetricColumns(service *CkService, metrics map[string]*model.CkTableMetrics, cluster, dbs string) error {
-	query := fmt.Sprintf("SELECT table, uniqExact(name) AS columns, database FROM cluster('%s', system.columns) WHERE database in ('%s') GROUP BY table, database", cluster, dbs)
+	query := fmt.Sprintf("SELECT table, uniqExact(name) AS columns, database FROM cluster('%s', system.columns) WHERE database in ('%s') GROUP BY table, database", escapeSQLString(cluster), dbs)
 	rows, err := service.Conn.Query(query)
 	if err != nil {
 		return err
@@ -564,7 +564,7 @@ func SetTableOrderBy(conf *model.CKManClickHouseConfig, req model.OrderbyReq) er
 	}
 	var wg sync.WaitGroup
 	var lastError error
-	query := fmt.Sprintf(`SELECT create_table_query, engine, partition_key, sorting_key FROM system.tables WHERE (database = '%s') AND (name = '%s')`, req.Database, local)
+	query := fmt.Sprintf(`SELECT create_table_query, engine, partition_key, sorting_key FROM system.tables WHERE (database = '%s') AND (name = '%s')`, escapeSQLString(req.Database), escapeSQLString(local))
 	log.Logger.Debugf(query)
 	rows, err := ck.Conn.Query(query)
 	if err != nil {
@@ -582,26 +582,26 @@ func SetTableOrderBy(conf *model.CKManClickHouseConfig, req model.OrderbyReq) er
 	if req.Partitionby.Name != "" {
 		switch req.Partitionby.Policy {
 		case model.CkTablePartitionPolicyDay:
-			new_partition = fmt.Sprintf("toYYYYMMDD(`%s`)", req.Partitionby.Name)
+			new_partition = fmt.Sprintf("toYYYYMMDD(`%s`)", escapeSQLIdentifier(req.Partitionby.Name))
 		case model.CkTablePartitionPolicyMonth:
-			new_partition = fmt.Sprintf("toYYYYMM(`%s`)", req.Partitionby.Name)
+			new_partition = fmt.Sprintf("toYYYYMM(`%s`)", escapeSQLIdentifier(req.Partitionby.Name))
 		case model.CkTablePartitionPolicyWeek:
-			new_partition = fmt.Sprintf("toYearWeek(`%s`)", req.Partitionby.Name)
+			new_partition = fmt.Sprintf("toYearWeek(`%s`)", escapeSQLIdentifier(req.Partitionby.Name))
 		default:
-			new_partition = fmt.Sprintf("toYYYYMMDD(`%s`)", req.Partitionby.Name)
+			new_partition = fmt.Sprintf("toYYYYMMDD(`%s`)", escapeSQLIdentifier(req.Partitionby.Name))
 		}
 	}
 
 	new_order := ""
 	if len(req.Orderby) > 0 {
-		new_order = strings.Join(req.Orderby, ",")
+		new_order = "`" + strings.Join(escapeSQLIdentifiers(req.Orderby), "`,`") + "`"
 	}
 	if new_partition == partition && new_order == order {
 		return fmt.Errorf("partition and orderby is the same as the old")
 	}
-	tmpSql := fmt.Sprintf("CREATE TABLE `%s`.`tmp_%s` AS `%s`.`%s` ENGINE=%s() PARTITION BY %s ORDER BY (%s)", req.Database, local, req.Database, local, engine, new_partition, new_order)
+	tmpSql := fmt.Sprintf("CREATE TABLE `%s`.`tmp_%s` AS `%s`.`%s` ENGINE=%s() PARTITION BY %s ORDER BY (%s)", escapeSQLIdentifier(req.Database), escapeSQLIdentifier(local), escapeSQLIdentifier(req.Database), escapeSQLIdentifier(local), engine, new_partition, new_order)
 	createSql = strings.ReplaceAll(strings.ReplaceAll(createSql, "PARTITION BY "+partition, "PARTITION BY "+new_partition), "ORDER BY ("+order, "ORDER BY ("+new_order)
-	createSql = strings.ReplaceAll(createSql, fmt.Sprintf("CREATE TABLE %s.%s", req.Database, local), fmt.Sprintf("CREATE TABLE IF NOT EXISTS %s.%s ON CLUSTER `%s`", req.Database, local, conf.Cluster))
+	createSql = strings.ReplaceAll(createSql, fmt.Sprintf("CREATE TABLE %s.%s", req.Database, local), fmt.Sprintf("CREATE TABLE IF NOT EXISTS `%s`.`%s` ON CLUSTER `%s`", escapeSQLIdentifier(req.Database), escapeSQLIdentifier(local), escapeSQLIdentifier(conf.Cluster)))
 
 	max_insert_threads := runtime.NumCPU()*3/4 + 1
 	for _, host := range hosts {
@@ -617,7 +617,7 @@ func SetTableOrderBy(conf *model.CKManClickHouseConfig, req model.OrderbyReq) er
 
 			queries := []string{
 				tmpSql,
-				fmt.Sprintf("INSERT INTO `%s`.`tmp_%s` SELECT * FROM `%s`.`%s` SETTINGS max_insert_threads=%d, max_execution_time=0", req.Database, local, req.Database, local, max_insert_threads),
+				fmt.Sprintf("INSERT INTO `%s`.`tmp_%s` SELECT * FROM `%s`.`%s` SETTINGS max_insert_threads=%d, max_execution_time=0", escapeSQLIdentifier(req.Database), escapeSQLIdentifier(local), escapeSQLIdentifier(req.Database), escapeSQLIdentifier(local), max_insert_threads),
 			}
 
 			for _, query := range queries {
@@ -636,7 +636,7 @@ func SetTableOrderBy(conf *model.CKManClickHouseConfig, req model.OrderbyReq) er
 	if lastError == nil {
 		// we must ensure data move to tmptable succeed, then drop and recreate origin table
 		queries := []string{
-			fmt.Sprintf("DROP TABLE IF EXISTS `%s`.`%s` ON CLUSTER `%s` SYNC", req.Database, local, conf.Cluster),
+			fmt.Sprintf("DROP TABLE IF EXISTS `%s`.`%s` ON CLUSTER `%s` SYNC", escapeSQLIdentifier(req.Database), escapeSQLIdentifier(local), escapeSQLIdentifier(conf.Cluster)),
 			createSql,
 		}
 
@@ -660,7 +660,7 @@ func SetTableOrderBy(conf *model.CKManClickHouseConfig, req model.OrderbyReq) er
 				return
 			}
 			if lastError == nil {
-				query := fmt.Sprintf("INSERT INTO `%s`.`%s` SELECT * FROM `%s`.`tmp_%s` SETTINGS max_insert_threads=%d,max_execution_time=0", req.Database, local, req.Database, local, max_insert_threads)
+				query := fmt.Sprintf("INSERT INTO `%s`.`%s` SELECT * FROM `%s`.`tmp_%s` SETTINGS max_insert_threads=%d,max_execution_time=0", escapeSQLIdentifier(req.Database), escapeSQLIdentifier(local), escapeSQLIdentifier(req.Database), escapeSQLIdentifier(local), max_insert_threads)
 				log.Logger.Debugf("%s: %s", host, query)
 				err = ck.Conn.Exec(query)
 				if err != nil {
@@ -668,7 +668,7 @@ func SetTableOrderBy(conf *model.CKManClickHouseConfig, req model.OrderbyReq) er
 				}
 			}
 
-			cleanSql := fmt.Sprintf("DROP TABLE IF EXISTS `%s`.`tmp_%s` SYNC", req.Database, local)
+			cleanSql := fmt.Sprintf("DROP TABLE IF EXISTS `%s`.`tmp_%s` SYNC", escapeSQLIdentifier(req.Database), escapeSQLIdentifier(local))
 			log.Logger.Debugf("%s: %s", host, cleanSql)
 			_ = db.Exec(cleanSql)
 		})
@@ -685,15 +685,15 @@ func SetTableOrderBy(conf *model.CKManClickHouseConfig, req model.OrderbyReq) er
 			return err
 		}
 		deleteSql := fmt.Sprintf("DROP TABLE IF EXISTS `%s`.`%s` ON CLUSTER `%s` SYNC",
-			req.Database, dist, conf.Cluster)
+			escapeSQLIdentifier(req.Database), escapeSQLIdentifier(dist), escapeSQLIdentifier(conf.Cluster))
 		log.Logger.Debugf(deleteSql)
 		if err = ck.Conn.Exec(deleteSql); err != nil {
 			return errors.Wrap(err, "")
 		}
 
 		create := fmt.Sprintf("CREATE TABLE IF NOT EXISTS `%s`.`%s` ON CLUSTER `%s` AS `%s`.`%s` ENGINE = Distributed(`%s`, `%s`, `%s`, rand())",
-			req.Database, dist, conf.Cluster, req.Database, local,
-			conf.Cluster, req.Database, local)
+			escapeSQLIdentifier(req.Database), escapeSQLIdentifier(dist), escapeSQLIdentifier(conf.Cluster), escapeSQLIdentifier(req.Database), escapeSQLIdentifier(local),
+			escapeSQLIdentifier(conf.Cluster), escapeSQLIdentifier(req.Database), escapeSQLIdentifier(local))
 		log.Logger.Debugf(create)
 		if err = ck.Conn.Exec(create); err != nil {
 			return errors.Wrap(err, "")
@@ -731,13 +731,13 @@ func MaterializedView(conf *model.CKManClickHouseConfig, req model.MaterializedV
 		partition := ""
 		switch req.Partition.Policy {
 		case model.CkTablePartitionPolicyDay:
-			partition = fmt.Sprintf("toYYYYMMDD(`%s`)", req.Partition.Name)
+			partition = fmt.Sprintf("toYYYYMMDD(`%s`)", escapeSQLIdentifier(req.Partition.Name))
 		case model.CkTablePartitionPolicyMonth:
-			partition = fmt.Sprintf("toYYYYMM(`%s`)", req.Partition.Name)
+			partition = fmt.Sprintf("toYYYYMM(`%s`)", escapeSQLIdentifier(req.Partition.Name))
 		case model.CkTablePartitionPolicyWeek:
-			partition = fmt.Sprintf("toYearWeek(`%s`)", req.Partition.Name)
+			partition = fmt.Sprintf("toYearWeek(`%s`)", escapeSQLIdentifier(req.Partition.Name))
 		default:
-			partition = fmt.Sprintf("toYYYYMMDD(`%s`)", req.Partition.Name)
+			partition = fmt.Sprintf("toYYYYMMDD(`%s`)", escapeSQLIdentifier(req.Partition.Name))
 		}
 
 		var populate string
@@ -746,10 +746,10 @@ func MaterializedView(conf *model.CKManClickHouseConfig, req model.MaterializedV
 		}
 
 		query = fmt.Sprintf("CREATE MATERIALIZED VIEW IF NOT EXISTS `%s`.`%s` ON CLUSTER `%s` ENGINE=%s PARTITION BY %s ORDER BY (`%s`) %s AS %s",
-			req.Database, req.Name, conf.Cluster, req.Engine, partition, strings.Join(req.Order, "`,`"), populate, req.Statement)
+			escapeSQLIdentifier(req.Database), escapeSQLIdentifier(req.Name), escapeSQLIdentifier(conf.Cluster), req.Engine, partition, strings.Join(escapeSQLIdentifiers(req.Order), "`,`"), populate, req.Statement)
 	} else if req.Operate == model.OperateDelete {
 		query = fmt.Sprintf("DROP VIEW IF EXISTS `%s`.`%s` ON CLUSTER `%s`) SYNC",
-			req.Database, req.Name, conf.Cluster)
+			escapeSQLIdentifier(req.Database), escapeSQLIdentifier(req.Name), escapeSQLIdentifier(conf.Cluster))
 	}
 	if req.Dryrun {
 		return query, nil
@@ -771,7 +771,7 @@ func MigrateTable(conf *model.CKManClickHouseConfig, req model.MigrateTableReq) 
 		return resp, err
 	}
 
-	query := fmt.Sprintf("CREATE DATABASE IF NOT EXISTS `%s` ON CLUSTER `%s`", req.TargetDb, conf.Cluster)
+	query := fmt.Sprintf("CREATE DATABASE IF NOT EXISTS `%s` ON CLUSTER `%s`", escapeSQLIdentifier(req.TargetDb), escapeSQLIdentifier(conf.Cluster))
 	log.Logger.Debugf(query)
 	if err := service.Conn.Exec(query); err != nil {
 		return resp, err
@@ -881,7 +881,7 @@ func MigrateTable(conf *model.CKManClickHouseConfig, req model.MigrateTableReq) 
 		//迁移数据
 		if !req.SchemaOnly {
 			for _, tbl := range realTables {
-				query := fmt.Sprintf("InSERT INTO `%s`.`%s` SELECT * FROM `%s`.`%s` SETTINGS max_execution_time=0,max_insert_thread=32", req.TargetDb, tbl, req.SourceDb, tbl)
+				query := fmt.Sprintf("InSERT INTO `%s`.`%s` SELECT * FROM `%s`.`%s` SETTINGS max_execution_time=0,max_insert_thread=32", escapeSQLIdentifier(req.TargetDb), escapeSQLIdentifier(tbl), escapeSQLIdentifier(req.SourceDb), escapeSQLIdentifier(tbl))
 				log.Logger.Debugf("[%s] %s", tbl, query)
 				hosts, err := common.GetShardAvaliableHosts(conf)
 				if err != nil {
@@ -918,6 +918,11 @@ func MigrateTable(conf *model.CKManClickHouseConfig, req model.MigrateTableReq) 
 }
 
 func genCreateSql(conn *common.Conn, database, table, target, cluster string) (string, error) {
+	for _, ident := range []string{database, table, target, cluster} {
+		if !validRbacIdent(ident) {
+			return "", fmt.Errorf("invalid SQL identifier %q", ident)
+		}
+	}
 	query := fmt.Sprintf(`SELECT replaceRegexpAll(replaceRegexpOne(create_table_query, 'CREATE TABLE( IF NOT EXISTS)?\\s+\\w+\\.\\w+', 'CREATE TABLE IF NOT EXISTS %s.%s ON CLUSTER %s'), '/clickhouse/tables/\\{cluster\\}/%s/', '/clickhouse/tables/{cluster}/%s/') AS create_sql
 FROM system.tables
 WHERE (database = '%s') AND (table = '%s')`,
@@ -946,7 +951,7 @@ WHERE (database = '%s') AND (table = '%s')`,
 func getDistTbls(conn *common.Conn, database, table string) (distTbls []string, err error) {
 	query := fmt.Sprintf(`SELECT name, (extractAllGroups(engine_full, '(Distributed\\(\')(.*)\',\\s+\'(.*)\',\\s+\'(.*)\'(.*)')[1])[2] AS cluster
 	 FROM system.tables WHERE engine='Distributed' AND database='%s' AND match(engine_full, 'Distributed\(\'.*\', \'%s\', \'%s\'.*\)')`,
-		database, database, table)
+		escapeSQLString(database), escapeSQLString(database), escapeSQLString(table))
 	log.Logger.Infof("executing sql=> %s", query)
 	var rows *common.Rows
 	if rows, err = conn.Query(query); err != nil {
@@ -990,7 +995,7 @@ GROUP BY
     database,
     name,
     source_table,
-    as_select`, uncompressed, conf.Cluster)
+    as_select`, uncompressed, escapeSQLString(conf.Cluster))
 
 	// QueryInfoAll:行数 = 集群内物化视图总数。走 QueryInfo 会静默截断在 1 万行。
 	data, err := service.QueryInfoAll(query)
@@ -1078,7 +1083,7 @@ func DropPartition(conf *model.CKManClickHouseConfig, database, table, partition
 		return err
 	}
 
-	query := fmt.Sprintf("ALTER TABLE `%s`.`%s` DROP PARTITION ID '%s'", database, table, partitionId)
+	query := fmt.Sprintf("ALTER TABLE `%s`.`%s` DROP PARTITION ID '%s'", escapeSQLIdentifier(database), escapeSQLIdentifier(table), escapeSQLString(partitionId))
 	for _, chNode := range chNodes {
 		conn := common.GetConnection(chNode)
 		if conn == nil {
@@ -1125,7 +1130,7 @@ WHERE (database = '%s') AND (table = '%s') AND (active = 1)
 GROUP BY
     partition,
 	partition_id
-ORDER BY partition DESC %s`, conf.Cluster, database, tableName, limitN)
+ORDER BY partition DESC %s`, escapeSQLString(conf.Cluster), escapeSQLString(database), escapeSQLString(tableName), limitN)
 	log.Logger.Infof("query: %s", query)
 	// QueryInfoAll:行数 = 该表的分区数,由上面的 limitN 说了算 —— limit<=0 时调用方
 	// 就是要全部(SQL 不拼 LIMIT),limit>0 时 SQL 自己的 LIMIT 就是边界。
@@ -1154,7 +1159,7 @@ ORDER BY partition DESC %s`, conf.Cluster, database, tableName, limitN)
 	}
 
 	query = fmt.Sprintf("SELECT distinct partition_id, disk from cluster('%s', system.detached_parts) where database = '%s' and table = '%s'",
-		conf.Cluster, database, tableName)
+		escapeSQLString(conf.Cluster), escapeSQLString(database), escapeSQLString(tableName))
 	log.Logger.Infof("query: %s", query)
 	// QueryInfoAll:与上面的 active 分区查询同理,行数 = 该表的 detached 分区数,
 	// 结果并入同一个 partInfo。上半段不截断、这半段截断的话,同一张表的 detached
@@ -1251,7 +1256,7 @@ func GetCkOpenSessions(conf *model.CKManClickHouseConfig, limit int) ([]*model.C
 }
 
 func GetDistibutedDDLQueue(conf *model.CKManClickHouseConfig) ([]*model.CkSessionInfo, error) {
-	query := fmt.Sprintf("select DISTINCT query_create_time, query, host, initiator_host, entry from cluster('%s', system.distributed_ddl_queue) where cluster = '%s' and status != 'Finished' ORDER BY query_create_time", conf.Cluster, conf.Cluster)
+	query := fmt.Sprintf("select DISTINCT query_create_time, query, host, initiator_host, entry from cluster('%s', system.distributed_ddl_queue) where cluster = '%s' and status != 'Finished' ORDER BY query_create_time", escapeSQLString(conf.Cluster), escapeSQLString(conf.Cluster))
 	log.Logger.Debugf("query:%s", query)
 	service := NewCkService(conf)
 	err := service.InitCkService()
@@ -1300,7 +1305,7 @@ func KillCkOpenSessions(conf *model.CKManClickHouseConfig, host, queryId, typ st
 			(extractAllGroups(value, 'initial_query_id: (.*)\n')[1])[1] AS initial_query_id
 		FROM system.zookeeper
 		WHERE (path = '/clickhouse/task_queue/ddl/%s') AND (name = '%s')
-	)`, conf.Cluster, queryId)
+	)`, escapeSQLString(conf.Cluster), escapeSQLString(queryId))
 		var database, table, initial_query_id string
 		log.Logger.Debugf(query)
 		err := conn.QueryRow(query).Scan(&database, &table, &initial_query_id)
@@ -1308,12 +1313,12 @@ func KillCkOpenSessions(conf *model.CKManClickHouseConfig, host, queryId, typ st
 			return errors.Wrap(err, "")
 		}
 		log.Logger.Debugf("database: %s, table: %s, initial_query_id: %s", database, table, initial_query_id)
-		query = fmt.Sprintf("select query_id from system.processes where initial_query_id = '%s'", initial_query_id)
+		query = fmt.Sprintf("select query_id from system.processes where initial_query_id = '%s'", escapeSQLString(initial_query_id))
 		var query_id string
 		log.Logger.Debugf(query)
 		err = conn.QueryRow(query).Scan(&query_id)
 		if err == nil {
-			query = fmt.Sprintf("KILL QUERY WHERE query_id = '%s'", query_id)
+			query = fmt.Sprintf("KILL QUERY WHERE query_id = '%s'", escapeSQLString(query_id))
 			log.Logger.Debugf(query)
 			err = conn.Exec(query)
 			if err != nil {
@@ -1321,7 +1326,7 @@ func KillCkOpenSessions(conf *model.CKManClickHouseConfig, host, queryId, typ st
 			}
 		} else {
 			// kill mutation
-			query = fmt.Sprintf("select count() from system.mutations where is_done = 0 and database = '%s' and table = '%s'", database, table)
+			query = fmt.Sprintf("select count() from system.mutations where is_done = 0 and database = '%s' and table = '%s'", escapeSQLString(database), escapeSQLString(table))
 			log.Logger.Debugf(query)
 			var count uint64
 			err = conn.QueryRow(query).Scan(&count)
@@ -1329,7 +1334,7 @@ func KillCkOpenSessions(conf *model.CKManClickHouseConfig, host, queryId, typ st
 				return errors.Wrap(err, "")
 			}
 			if count > 0 {
-				query = fmt.Sprintf("KILL MUTATION WHERE database = '%s' AND table = '%s'", database, table)
+				query = fmt.Sprintf("KILL MUTATION WHERE database = '%s' AND table = '%s'", escapeSQLString(database), escapeSQLString(table))
 				log.Logger.Debugf(query)
 				err = conn.Exec(query)
 				if err != nil {
@@ -1338,7 +1343,7 @@ func KillCkOpenSessions(conf *model.CKManClickHouseConfig, host, queryId, typ st
 			}
 		}
 	} else {
-		query := fmt.Sprintf("KILL QUERY WHERE query_id = '%s'", queryId)
+		query := fmt.Sprintf("KILL QUERY WHERE query_id = '%s'", escapeSQLString(queryId))
 		err = conn.Exec(query)
 		if err != nil {
 			return errors.Wrap(err, "")
@@ -1359,7 +1364,7 @@ func GetZkPath(conn *common.Conn, database, table string) (string, error) {
 	query := fmt.Sprintf(`SELECT
 		(extractAllGroups(create_table_query, '(MergeTree\\(\')(.*)\', \'{replica}\'\\)')[1])[2] AS zoopath
 FROM system.tables
-WHERE database = '%s' AND name = '%s'`, database, table)
+WHERE database = '%s' AND name = '%s'`, escapeSQLString(database), escapeSQLString(table))
 	log.Logger.Debugf("database:%s, table:%s: query: %s", database, table, query)
 	if rows, err = conn.Query(query); err != nil {
 		err = errors.Wrapf(err, "")
@@ -1490,11 +1495,11 @@ func RestoreReplicaTable(conf *model.CKManClickHouseConfig, host, database, tabl
 		return nil
 	}
 
-	query = "SYSTEM RESTART REPLICA " + table
+	query = fmt.Sprintf("SYSTEM RESTART REPLICA `%s`.`%s`", escapeSQLIdentifier(database), escapeSQLIdentifier(table))
 	if err := conn.Exec(query); err != nil {
 		return errors.Wrap(err, host)
 	}
-	query = "SYSTEM RESTORE REPLICA " + table
+	query = fmt.Sprintf("SYSTEM RESTORE REPLICA `%s`.`%s`", escapeSQLIdentifier(database), escapeSQLIdentifier(table))
 	if err := conn.Exec(query); err != nil {
 		// Code: 36. DB::Exception: Replica must be readonly. (BAD_ARGUMENTS)
 		if common.ExceptionAS(err, common.BAD_ARGUMENTS) {
@@ -1573,7 +1578,7 @@ func CreateViewOnCluster(conf *model.CKManClickHouseConfig, req model.GroupUniqA
 	if err != nil {
 		return err
 	}
-	query := fmt.Sprintf("SELECT name, type FROM system.columns WHERE (database = '%s') AND (table = '%s')", req.Database, req.Table)
+	query := fmt.Sprintf("SELECT name, type FROM system.columns WHERE (database = '%s') AND (table = '%s')", escapeSQLString(req.Database), escapeSQLString(req.Table))
 	rows, err := service.Conn.Query(query)
 	if err != nil {
 		return err
@@ -1618,8 +1623,8 @@ func CreateViewOnCluster(conf *model.CKManClickHouseConfig, req model.GroupUniqA
 		engine = "ReplacingMergeTree"
 	}
 
-	fieldAndType := fmt.Sprintf("`%s` %s,", req.TimeField, fields[req.TimeField])
-	fieldSql := fmt.Sprintf("`%s`, ", req.TimeField)
+	fieldAndType := fmt.Sprintf("`%s` %s,", escapeSQLIdentifier(req.TimeField), fields[req.TimeField])
+	fieldSql := fmt.Sprintf("`%s`, ", escapeSQLIdentifier(req.TimeField))
 	where := " WHERE 1=1 "
 	for i, f := range req.Fields {
 		if i > 0 {
@@ -1637,23 +1642,23 @@ func CreateViewOnCluster(conf *model.CKManClickHouseConfig, req model.GroupUniqA
 			if strings.Contains(typ, "Int") || strings.Contains(typ, "Float") {
 				defaultValue = fmt.Sprintf("%v", f.DefaultValue)
 			} else {
-				defaultValue = fmt.Sprintf("'%v'", f.DefaultValue)
+				defaultValue = fmt.Sprintf("'%s'", escapeSQLString(fmt.Sprint(f.DefaultValue)))
 			}
-			where += fmt.Sprintf(" AND isNotNull(`%s`) ", f.Name)
+			where += fmt.Sprintf(" AND isNotNull(`%s`) ", escapeSQLIdentifier(f.Name))
 		}
-		fieldAndType += fmt.Sprintf("`%s%s` AggregateFunction(groupUniqArray(%d), `%s`)", model.GroupUniqArrayPrefix, f.Name, f.MaxSize, typ)
+		fieldAndType += fmt.Sprintf("`%s%s` AggregateFunction(groupUniqArray(%d), `%s`)", model.GroupUniqArrayPrefix, escapeSQLIdentifier(f.Name), f.MaxSize, typ)
 		if nullable {
-			fieldSql += fmt.Sprintf("groupUniqArrayState(%d)(ifNull(`%s`, %s)) AS `%s%s`", f.MaxSize, f.Name, defaultValue, model.GroupUniqArrayPrefix, f.Name)
+			fieldSql += fmt.Sprintf("groupUniqArrayState(%d)(ifNull(`%s`, %s)) AS `%s%s`", f.MaxSize, escapeSQLIdentifier(f.Name), defaultValue, model.GroupUniqArrayPrefix, escapeSQLIdentifier(f.Name))
 		} else {
-			fieldSql += fmt.Sprintf("groupUniqArrayState(%d)(`%s`) AS `%s%s`", f.MaxSize, f.Name, model.GroupUniqArrayPrefix, f.Name)
+			fieldSql += fmt.Sprintf("groupUniqArrayState(%d)(`%s`) AS `%s%s`", f.MaxSize, escapeSQLIdentifier(f.Name), model.GroupUniqArrayPrefix, escapeSQLIdentifier(f.Name))
 		}
 	}
 
-	view_sql := fmt.Sprintf("SELECT %s FROM `%s`.`%s` %s GROUP BY (`%s`)", fieldSql, req.Database, req.Table, where, req.TimeField)
+	view_sql := fmt.Sprintf("SELECT %s FROM `%s`.`%s` %s GROUP BY (`%s`)", fieldSql, escapeSQLIdentifier(req.Database), escapeSQLIdentifier(req.Table), where, escapeSQLIdentifier(req.TimeField))
 
 	// 创建本地聚合表及本地视图
 	agg_query := fmt.Sprintf("CREATE TABLE IF NOT EXISTS `%s`.`%s` ON CLUSTER `%s` (%s) ENGINE = %s ORDER BY (`%s`)",
-		req.Database, aggTable, conf.Cluster, fieldAndType, engine, req.TimeField)
+		escapeSQLIdentifier(req.Database), escapeSQLIdentifier(aggTable), escapeSQLIdentifier(conf.Cluster), fieldAndType, engine, escapeSQLIdentifier(req.TimeField))
 
 	//需不需要partition by？
 	log.Logger.Debugf("agg_query: %s", agg_query)
@@ -1662,7 +1667,7 @@ func CreateViewOnCluster(conf *model.CKManClickHouseConfig, req model.GroupUniqA
 		return err
 	}
 	view_query := fmt.Sprintf("CREATE MATERIALIZED VIEW IF NOT EXISTS `%s`.`%s` ON CLUSTER `%s` TO `%s`.`%s` AS %s",
-		req.Database, mvLocal, conf.Cluster, req.Database, aggTable, view_sql)
+		escapeSQLIdentifier(req.Database), escapeSQLIdentifier(mvLocal), escapeSQLIdentifier(conf.Cluster), escapeSQLIdentifier(req.Database), escapeSQLIdentifier(aggTable), view_sql)
 
 	log.Logger.Debugf("view_query: %s", view_query)
 	err = service.Conn.Exec(view_query)
@@ -1672,7 +1677,7 @@ func CreateViewOnCluster(conf *model.CKManClickHouseConfig, req model.GroupUniqA
 
 	// 创建分布式聚合表及分布式视图
 	agg_query = fmt.Sprintf("CREATE TABLE IF NOT EXISTS `%s`.`%s` ON CLUSTER `%s` AS `%s`.`%s` ENGINE = Distributed(`%s`, `%s`, `%s`, rand())",
-		req.Database, distAggTable, conf.Cluster, req.Database, aggTable, conf.Cluster, req.Database, aggTable)
+		escapeSQLIdentifier(req.Database), escapeSQLIdentifier(distAggTable), escapeSQLIdentifier(conf.Cluster), escapeSQLIdentifier(req.Database), escapeSQLIdentifier(aggTable), escapeSQLIdentifier(conf.Cluster), escapeSQLIdentifier(req.Database), escapeSQLIdentifier(aggTable))
 	log.Logger.Debugf("agg_query: %s", agg_query)
 	err = service.Conn.Exec(agg_query)
 	if err != nil {
@@ -1680,7 +1685,7 @@ func CreateViewOnCluster(conf *model.CKManClickHouseConfig, req model.GroupUniqA
 	}
 
 	view_query = fmt.Sprintf("CREATE TABLE IF NOT EXISTS `%s`.`%s` ON CLUSTER `%s` AS `%s`.`%s` ENGINE = Distributed(`%s`, `%s`, `%s`, rand())",
-		req.Database, mvDist, conf.Cluster, req.Database, mvLocal, conf.Cluster, req.Database, mvLocal)
+		escapeSQLIdentifier(req.Database), escapeSQLIdentifier(mvDist), escapeSQLIdentifier(conf.Cluster), escapeSQLIdentifier(req.Database), escapeSQLIdentifier(mvLocal), escapeSQLIdentifier(conf.Cluster), escapeSQLIdentifier(req.Database), escapeSQLIdentifier(mvLocal))
 	log.Logger.Debugf("view_query: %s", view_query)
 	err = service.Conn.Exec(view_query)
 	if err != nil {
@@ -1688,7 +1693,7 @@ func CreateViewOnCluster(conf *model.CKManClickHouseConfig, req model.GroupUniqA
 	}
 
 	if req.Populate {
-		insert_query := fmt.Sprintf("INSERT INTO `%s`.`%s` %s ", req.Database, aggTable, view_sql)
+		insert_query := fmt.Sprintf("INSERT INTO `%s`.`%s` %s ", escapeSQLIdentifier(req.Database), escapeSQLIdentifier(aggTable), view_sql)
 		log.Logger.Debugf("[%s]insert_query: %s", conf.Cluster, insert_query)
 		hosts, err := common.GetShardAvaliableHosts(conf)
 		if err != nil {
@@ -1720,7 +1725,7 @@ func CreateLogicViewOnCluster(conf *model.CKManClickHouseConfig, req model.Group
 	mvLogic := fmt.Sprintf("%s%s", common.ClickHouseLogicViewPrefix, req.Table)
 
 	agg_query := fmt.Sprintf("CREATE TABLE IF NOT EXISTS `%s`.`%s` ON CLUSTER `%s` AS `%s`.`%s` ENGINE = Distributed(`%s`, `%s`, `%s`, rand())",
-		req.Database, logicAggTable, conf.Cluster, req.Database, aggTable, *conf.LogicCluster, req.Database, aggTable)
+		escapeSQLIdentifier(req.Database), escapeSQLIdentifier(logicAggTable), escapeSQLIdentifier(conf.Cluster), escapeSQLIdentifier(req.Database), escapeSQLIdentifier(aggTable), escapeSQLIdentifier(*conf.LogicCluster), escapeSQLIdentifier(req.Database), escapeSQLIdentifier(aggTable))
 	log.Logger.Debugf("agg_query: %s", agg_query)
 	err = service.Conn.Exec(agg_query)
 	if err != nil {
@@ -1728,7 +1733,7 @@ func CreateLogicViewOnCluster(conf *model.CKManClickHouseConfig, req model.Group
 	}
 
 	view_query := fmt.Sprintf("CREATE TABLE IF NOT EXISTS `%s`.`%s` ON CLUSTER `%s` AS `%s`.`%s` ENGINE = Distributed(`%s`, `%s`, `%s`, rand())",
-		req.Database, mvLogic, conf.Cluster, req.Database, mvLocal, *conf.LogicCluster, req.Database, mvLocal)
+		escapeSQLIdentifier(req.Database), escapeSQLIdentifier(mvLogic), escapeSQLIdentifier(conf.Cluster), escapeSQLIdentifier(req.Database), escapeSQLIdentifier(mvLocal), escapeSQLIdentifier(*conf.LogicCluster), escapeSQLIdentifier(req.Database), escapeSQLIdentifier(mvLocal))
 	log.Logger.Debugf("view_query: %s", view_query)
 	err = service.Conn.Exec(view_query)
 	if err != nil {
@@ -1751,7 +1756,7 @@ func GetGroupUniqArray(conf *model.CKManClickHouseConfig, database, table string
     (extractAllGroups(type, 'groupUniqArray\\((\\d+)\\)')[1])[1] AS maxsize
 FROM system.columns
 WHERE (database = '%s') AND (table = '%s') AND (type LIKE 'AggregateFunction%%')`,
-		database, viewName)
+		escapeSQLString(database), escapeSQLString(viewName))
 	log.Logger.Debugf(query)
 	rows, err := service.Conn.Query(query)
 	if err != nil {
@@ -1770,14 +1775,14 @@ WHERE (database = '%s') AND (table = '%s') AND (type LIKE 'AggregateFunction%%')
 			if idx > 0 {
 				aggFields += ", "
 			}
-			aggFields += fmt.Sprintf("groupUniqArrayMerge(%s)(%s) AS %s", maxSize, name, strings.TrimPrefix(name, model.GroupUniqArrayPrefix))
+			aggFields += fmt.Sprintf("groupUniqArrayMerge(%s)(`%s`) AS `%s`", maxSize, escapeSQLIdentifier(name), escapeSQLIdentifier(strings.TrimPrefix(name, model.GroupUniqArrayPrefix)))
 			idx++
 		}
 	}
 	rows.Close()
 
 	//查询
-	query = fmt.Sprintf("SELECT %s FROM `%s`.`%s`", aggFields, database, viewName)
+	query = fmt.Sprintf("SELECT %s FROM `%s`.`%s`", aggFields, escapeSQLIdentifier(database), escapeSQLIdentifier(viewName))
 	data, err := service.QueryInfo(query)
 	if err != nil {
 		return nil, err
@@ -1835,10 +1840,10 @@ func delGuaViewOnCluster(conf *model.CKManClickHouseConfig, database, table stri
 	}
 
 	queries := []string{
-		fmt.Sprintf("DROP TABLE IF EXISTS `%s`.`%s%s` ON CLUSTER `%s` SYNC", database, common.ClickHouseLocalViewPrefix, table, conf.Cluster),
-		fmt.Sprintf("DROP TABLE IF EXISTS `%s`.`%s%s` ON CLUSTER `%s` SYNC", database, common.ClickHouseDistributedViewPrefix, table, conf.Cluster),
-		fmt.Sprintf("DROP TABLE IF EXISTS `%s`.`%s%s` ON CLUSTER `%s` SYNC", database, common.ClickHouseAggregateTablePrefix, table, conf.Cluster),
-		fmt.Sprintf("DROP TABLE IF EXISTS `%s`.`%s%s` ON CLUSTER `%s` SYNC", database, common.ClickHouseAggDistTablePrefix, table, conf.Cluster),
+		fmt.Sprintf("DROP TABLE IF EXISTS `%s`.`%s%s` ON CLUSTER `%s` SYNC", escapeSQLIdentifier(database), common.ClickHouseLocalViewPrefix, escapeSQLIdentifier(table), escapeSQLIdentifier(conf.Cluster)),
+		fmt.Sprintf("DROP TABLE IF EXISTS `%s`.`%s%s` ON CLUSTER `%s` SYNC", escapeSQLIdentifier(database), common.ClickHouseDistributedViewPrefix, escapeSQLIdentifier(table), escapeSQLIdentifier(conf.Cluster)),
+		fmt.Sprintf("DROP TABLE IF EXISTS `%s`.`%s%s` ON CLUSTER `%s` SYNC", escapeSQLIdentifier(database), common.ClickHouseAggregateTablePrefix, escapeSQLIdentifier(table), escapeSQLIdentifier(conf.Cluster)),
+		fmt.Sprintf("DROP TABLE IF EXISTS `%s`.`%s%s` ON CLUSTER `%s` SYNC", escapeSQLIdentifier(database), common.ClickHouseAggDistTablePrefix, escapeSQLIdentifier(table), escapeSQLIdentifier(conf.Cluster)),
 	}
 
 	for _, query := range queries {
@@ -1860,8 +1865,8 @@ func delGuaViewOnLogic(conf *model.CKManClickHouseConfig, database, table string
 	}
 
 	queries := []string{
-		fmt.Sprintf("DROP TABLE IF EXISTS `%s`.`%s%s` ON CLUSTER `%s` SYNC", database, common.ClickHouseLogicViewPrefix, table, conf.Cluster),
-		fmt.Sprintf("DROP TABLE IF EXISTS `%s`.`%s%s` ON CLUSTER `%s` SYNC", database, common.ClickHouseAggLogicTablePrefix, table, conf.Cluster),
+		fmt.Sprintf("DROP TABLE IF EXISTS `%s`.`%s%s` ON CLUSTER `%s` SYNC", escapeSQLIdentifier(database), common.ClickHouseLogicViewPrefix, escapeSQLIdentifier(table), escapeSQLIdentifier(conf.Cluster)),
+		fmt.Sprintf("DROP TABLE IF EXISTS `%s`.`%s%s` ON CLUSTER `%s` SYNC", escapeSQLIdentifier(database), common.ClickHouseAggLogicTablePrefix, escapeSQLIdentifier(table), escapeSQLIdentifier(conf.Cluster)),
 	}
 
 	for _, query := range queries {
@@ -1891,7 +1896,7 @@ func GetReplicatedQueue(conf *model.CKManClickHouseConfig, database, table, node
     postpone_reason,
 	last_exception
 FROM system.replication_queue
-WHERE (database = '%s') AND (table = '%s')  ORDER BY create_time DESC`, database, table)
+WHERE (database = '%s') AND (table = '%s')  ORDER BY create_time DESC`, escapeSQLString(database), escapeSQLString(table))
 	data, err := service.QueryInfo(query)
 	if err != nil {
 		return nil, err
@@ -1988,10 +1993,10 @@ func OperatePartition(conf *model.CKManClickHouseConfig, req model.OperatePartit
 	switch req.Op {
 	case model.OP_PARTITION_DROP:
 		if req.Status {
-			query := fmt.Sprintf("ALTER TABLE `%s`.`%s`  DROP PARTITION ID '%s'", req.Database, req.Table, req.PartitionId)
+			query := fmt.Sprintf("ALTER TABLE `%s`.`%s`  DROP PARTITION ID '%s'", escapeSQLIdentifier(req.Database), escapeSQLIdentifier(req.Table), escapeSQLString(req.PartitionId))
 			queries = append(queries, query)
 		} else {
-			query := fmt.Sprintf("ALTER TABLE `%s`.`%s`  DROP DETACHED PARTITION ID '%s'", req.Database, req.Table, req.PartitionId)
+			query := fmt.Sprintf("ALTER TABLE `%s`.`%s`  DROP DETACHED PARTITION ID '%s'", escapeSQLIdentifier(req.Database), escapeSQLIdentifier(req.Table), escapeSQLString(req.PartitionId))
 			queries = append(queries, query)
 		}
 	case model.OP_PARTITION_ATTACH:
@@ -2001,13 +2006,13 @@ func OperatePartition(conf *model.CKManClickHouseConfig, req model.OperatePartit
 		if err := fixBrokenParts(conf, req.Database, req.Table, req.PartitionId); err != nil {
 			return err
 		}
-		query := fmt.Sprintf("ALTER TABLE `%s`.`%s` ATTACH PARTITION ID '%s'", req.Database, req.Table, req.PartitionId)
+		query := fmt.Sprintf("ALTER TABLE `%s`.`%s` ATTACH PARTITION ID '%s'", escapeSQLIdentifier(req.Database), escapeSQLIdentifier(req.Table), escapeSQLString(req.PartitionId))
 		queries = append(queries, query)
 	case model.OP_PARTITION_DETACH:
 		if !req.Status {
 			return fmt.Errorf("partition is already detached")
 		}
-		query := fmt.Sprintf("ALTER TABLE `%s`.`%s`  DETACH PARTITION ID '%s'", req.Database, req.Table, req.PartitionId)
+		query := fmt.Sprintf("ALTER TABLE `%s`.`%s`  DETACH PARTITION ID '%s'", escapeSQLIdentifier(req.Database), escapeSQLIdentifier(req.Table), escapeSQLString(req.PartitionId))
 		queries = append(queries, query)
 	default:
 		return fmt.Errorf("unsupported partition operation: %v", req.Op)
@@ -2044,7 +2049,7 @@ func getDetachedParts(conf *model.CKManClickHouseConfig, database, table, partit
 			log.Logger.Errorf("connect clickhouse failed: %s", err)
 			return result
 		}
-		query := fmt.Sprintf(`SELECT partition_id, name, disk, reason FROM system.detached_parts WHERE database = '%s' AND table = '%s' AND partition_id = '%s'`, database, table, partitionId)
+		query := fmt.Sprintf(`SELECT partition_id, name, disk, reason FROM system.detached_parts WHERE database = '%s' AND table = '%s' AND partition_id = '%s'`, escapeSQLString(database), escapeSQLString(table), escapeSQLString(partitionId))
 		rows, err := conn.Query(query)
 		if err != nil {
 			log.Logger.Errorf("query failed: %s", err)
@@ -2074,7 +2079,7 @@ func getDetachedParts(conf *model.CKManClickHouseConfig, database, table, partit
 func fixBrokenParts(conf *model.CKManClickHouseConfig, database, table, partitionId string) error {
 	detachedParts := getDetachedParts(conf, database, table, partitionId)
 
-	query := fmt.Sprintf("SELECT data_paths FROM system.tables WHERE database = '%s' AND name = '%s'", database, table)
+	query := fmt.Sprintf("SELECT data_paths FROM system.tables WHERE database = '%s' AND name = '%s'", escapeSQLString(database), escapeSQLString(table))
 	for host, parts := range detachedParts {
 		var dataPaths []string
 		conn := common.GetConnection(host)

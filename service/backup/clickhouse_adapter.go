@@ -134,16 +134,16 @@ func (a *ClickHouseAdapter) ListPartitions(c *shardConn, db, table, fromYYYYMMDD
 	}
 	where := fmt.Sprintf(
 		"partition <= '%s' AND database = '%s' AND `table` = '%s' AND active = 1",
-		strings.ReplaceAll(toYYYYMMDD, "'", "''"),
-		strings.ReplaceAll(db, "'", "''"),
-		strings.ReplaceAll(table, "'", "''"),
+		common.EscapeSQLString(toYYYYMMDD),
+		common.EscapeSQLString(db),
+		common.EscapeSQLString(table),
 	)
 	if fromYYYYMMDD != "" {
-		where = fmt.Sprintf("partition >= '%s' AND %s", strings.ReplaceAll(fromYYYYMMDD, "'", "''"), where)
+		where = fmt.Sprintf("partition >= '%s' AND %s", common.EscapeSQLString(fromYYYYMMDD), where)
 	}
 	query := fmt.Sprintf(
 		"SELECT DISTINCT partition FROM clusterAllReplicas('%s', system.parts) WHERE %s ORDER BY partition",
-		c.cluster, where,
+		common.EscapeSQLString(c.cluster), where,
 	)
 	rows, err := c.conn.Query(query)
 	if err != nil {
@@ -174,9 +174,9 @@ func (a *ClickHouseAdapter) ListAllPartitions(c *shardConn, db, table string) ([
 	// 全量备份无日期过滤
 	query := fmt.Sprintf(
 		"SELECT DISTINCT partition FROM clusterAllReplicas('%s', system.parts) WHERE database = '%s' AND `table` = '%s' AND active = 1 ORDER BY partition",
-		c.cluster,
-		strings.ReplaceAll(db, "'", "''"),
-		strings.ReplaceAll(table, "'", "''"),
+		common.EscapeSQLString(c.cluster),
+		common.EscapeSQLString(db),
+		common.EscapeSQLString(table),
 	)
 	rows, err := c.conn.Query(query)
 	if err != nil {
@@ -215,13 +215,13 @@ func (a *ClickHouseAdapter) realQueryPartitionPaths(c *shardConn, db, table, par
 	}
 	var where string
 	if partition != "" && partition != "all" {
-		where = fmt.Sprintf("partition='%s' AND ", strings.ReplaceAll(partition, "'", "''"))
+		where = fmt.Sprintf("partition='%s' AND ", common.EscapeSQLString(partition))
 	}
 	sql := fmt.Sprintf(
 		"SELECT path FROM system.parts WHERE %sdatabase='%s' AND `table`='%s' AND active=1",
 		where,
-		strings.ReplaceAll(db, "'", "''"),
-		strings.ReplaceAll(table, "'", "''"),
+		common.EscapeSQLString(db),
+		common.EscapeSQLString(table),
 	)
 	rows, err := c.conn.Query(sql)
 	if err != nil {

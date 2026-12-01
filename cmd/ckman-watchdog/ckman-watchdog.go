@@ -686,7 +686,18 @@ func healRestart(p *paths, res probeResult, restarts []time.Time) {
 
 // runStart 执行拉起命令(默认 <HDIR>/bin/start，内部已带 -d 自守护)。
 func runStart(p *paths) (string, error) {
-	cmd := exec.Command(p.startCmd)
+	expected := filepath.Join(p.hdir, "bin", "start")
+	if filepath.Clean(p.startCmd) != expected {
+		return "", fmt.Errorf("unexpected start command path %q", p.startCmd)
+	}
+	info, err := os.Stat(expected)
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
+		return "", fmt.Errorf("start command %q is not an executable regular file", expected)
+	}
+	cmd := exec.Command(expected)
 	cmd.Dir = p.hdir
 	out, err := cmd.CombinedOutput()
 	return string(out), err

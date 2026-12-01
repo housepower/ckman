@@ -110,7 +110,7 @@ func syncLogicbyTable(clusters []string, database, localTable string) error {
 		if err = ckService.InitCkService(); err != nil {
 			return err
 		}
-		query := fmt.Sprintf("SELECT name, type FROM system.columns WHERE database = '%s' AND table = '%s'", database, localTable)
+		query := fmt.Sprintf("SELECT name, type FROM system.columns WHERE database = '%s' AND table = '%s'", common.EscapeSQLString(database), common.EscapeSQLString(localTable))
 		rows, err := ckService.Conn.Query(query)
 		if err != nil {
 			return errors.Wrap(err, "")
@@ -144,7 +144,7 @@ func syncLogicbyTable(clusters []string, database, localTable string) error {
 			needAdds := allCols.Difference(cols).(common.Map)
 			var columns []string
 			for k, v := range needAdds {
-				columns = append(columns, fmt.Sprintf("ADD COLUMN IF NOT EXISTS `%s` %s ", k, v))
+				columns = append(columns, fmt.Sprintf("ADD COLUMN IF NOT EXISTS `%s` %s ", common.EscapeSQLIdentifier(k), v))
 			}
 
 			// 当前集群是全量的列
@@ -162,7 +162,7 @@ func syncLogicbyTable(clusters []string, database, localTable string) error {
 
 			columnsExpr := strings.Join(columns, ",")
 			// local table
-			onCluster := fmt.Sprintf("ON CLUSTER `%s`", cluster)
+			onCluster := fmt.Sprintf("ON CLUSTER `%s`", common.EscapeSQLIdentifier(cluster))
 			if err = alterTable(ckService.Conn, database, localTable, onCluster, columnsExpr, ckService.Config.Version); err != nil {
 				return err
 			}
@@ -249,7 +249,7 @@ func SyncDistSchema() error {
     (extractAllGroups(engine_full, '(Distributed\\(\')(.*)\',\\s+\'(.*)\',\\s+\'(.*)\'(.*)')[1])[4] AS local
 FROM system.tables
 WHERE match(engine, 'Distributed') AND (database NOT IN ('system', 'information_schema', 'INFORMATION_SCHEMA'))
-AND cluster = '%s'`, conf.Cluster)
+AND cluster = '%s'`, common.EscapeSQLString(conf.Cluster))
 		log.Logger.Debugf("[%s]%s", conf.Cluster, query)
 		rows, err := ckService.Conn.Query(query)
 		if err != nil {
@@ -320,7 +320,7 @@ func syncDistTable(distTable, localTable, database string, conf model.CKManClick
 		if err != nil {
 			return errors.Wrap(err, host)
 		}
-		onCluster := fmt.Sprintf("ON CLUSTER %s", conf.Cluster)
+		onCluster := fmt.Sprintf("ON CLUSTER %s", common.EscapeSQLIdentifier(conf.Cluster))
 		if err = syncSchema(conn, allCols, distCols, database, distTable, onCluster, conf.Version); err != nil {
 			return errors.Wrap(err, "dist table")
 		}
@@ -362,7 +362,7 @@ func alterTable(conn *common.Conn, database, table, onCluster, col, version stri
 		return err
 	}
 	query := fmt.Sprintf("ALTER TABLE `%s`.`%s` %s %s",
-		database, table, onCluster, col)
+		common.EscapeSQLIdentifier(database), common.EscapeSQLIdentifier(table), onCluster, col)
 	if onCluster != "" {
 		query += " " + common.WithAlterSync(version)
 	}
@@ -371,7 +371,7 @@ func alterTable(conn *common.Conn, database, table, onCluster, col, version stri
 }
 
 func getColumns(conn *common.Conn, database, table string) (common.Map, error) {
-	query := fmt.Sprintf("SELECT name, type FROM system.columns WHERE database = '%s' AND table = '%s'", database, table)
+	query := fmt.Sprintf("SELECT name, type FROM system.columns WHERE database = '%s' AND table = '%s'", common.EscapeSQLString(database), common.EscapeSQLString(table))
 	rows, err := conn.Query(query)
 	if err != nil {
 		return nil, err
@@ -392,7 +392,7 @@ func syncSchema(conn *common.Conn, allCols, cols common.Map, database, table, on
 	needAdds := allCols.Difference(cols).(common.Map)
 	var columns []string
 	for k, v := range needAdds {
-		columns = append(columns, fmt.Sprintf("ADD COLUMN IF NOT EXISTS `%s` %s ", k, v))
+		columns = append(columns, fmt.Sprintf("ADD COLUMN IF NOT EXISTS `%s` %s ", common.EscapeSQLIdentifier(k), v))
 	}
 
 	// 当前节点是全量的列, 无需更新, columns 和allCols相等， 说明有表不存在，也不管了

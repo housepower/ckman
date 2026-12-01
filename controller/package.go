@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 
 	"github.com/gin-gonic/gin"
 	"github.com/housepower/ckman/common"
@@ -23,7 +24,11 @@ import (
 const (
 	FormPackageFieldName string = "package"
 	InitialByClusterPeer string = "is_initial_by_cluster_peer"
+	maxPackageSize       int64  = 200 << 20
+	maxMultipartOverhead int64  = 1 << 20
 )
+
+var packageFilenameRe = regexp.MustCompile(`(?i)^clickhouse[a-z0-9._-]*\.(rpm|deb|tgz)$`)
 
 type PackageController struct {
 	Controller
@@ -89,40 +94,57 @@ func (controller *PackageController) Upload(c *gin.Context) {
 	controller.wrapfunc(c, model.E_SUCCESS, nil)
 }
 
+func validatePackageFilename(name string) error {
+	if len(name) == 0 || len(name) > 255 || filepath.Base(name) != name || !packageFilenameRe.MatchString(name) {
+		return errors.Errorf("invalid ClickHouse package filename %q", name)
+	}
+	return nil
+}
+
 func ParserFormData(request *http.Request) (string, error) {
-	// Parse multipart form, 200 << 20 specifies a maximum upload of 200 MB files
-	_ = request.ParseMultipartForm(200 << 20)
-	// FormFile returns the first file for the given key `file`
-	// It also returns the FileHeader so we can get the Filename, Header and the size of the file
+	request.Body = http.MaxBytesReader(nil, request.Body, maxPackageSize+maxMultipartOverhead)
+	if err := request.ParseMultipartForm(maxPackageSize); err != nil {
+		return "", errors.Wrap(err, "parse multipart form")
+	}
+	if request.MultipartForm != nil {
+		defer request.MultipartForm.RemoveAll()
+	}
 	clientFd, handler, err := request.FormFile(FormPackageFieldName)
 	if err != nil {
 		log.Logger.Errorf("Form file fail: %v", err)
 		return "", errors.Wrap(err, "")
 	}
+	defer clientFd.Close()
+	if handler.Size > maxPackageSize {
+		return "", errors.Errorf("package exceeds %d bytes", maxPackageSize)
+	}
+	if err := validatePackageFilename(handler.Filename); err != nil {
+		return "", err
+	}
 
 	log.Logger.Infof("Upload File: %s", handler.Filename)
 	log.Logger.Infof("File Size: %d", handler.Size)
 	dir := path.Join(common.GetPkgPath(), common.DefaultPackageDirectory)
-	_, err = os.Stat(dir)
-	if os.IsNotExist(err) {
-		err = os.MkdirAll(dir, 0777)
-		if err != nil {
-			return "", errors.Wrap(err, "")
-		}
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return "", errors.Wrap(err, "")
 	}
 	localFile := path.Join(dir, handler.Filename)
-	localFd, err := os.OpenFile(localFile, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0666)
+	localFd, err := os.OpenFile(localFile, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0644)
 	if err != nil {
 		log.Logger.Errorf("Create local file %s fail: %v", localFile, err)
 		return "", err
 	}
 	defer localFd.Close()
 
-	_, err = io.Copy(localFd, clientFd)
+	written, err := io.Copy(localFd, io.LimitReader(clientFd, maxPackageSize+1))
 	if err != nil {
 		log.Logger.Errorf("Write local file %s fail: %v", localFile, err)
 		os.Remove(localFile)
 		return "", errors.Wrap(err, "")
+	}
+	if written > maxPackageSize {
+		os.Remove(localFile)
+		return "", errors.Errorf("package exceeds %d bytes", maxPackageSize)
 	}
 
 	return localFile, nil

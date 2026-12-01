@@ -203,9 +203,9 @@ func GetMergeTreeTables(engine string, database string, conn *Conn) ([]string, m
 	var databases []string
 	var err error
 	dbtables := make(map[string][]string)
-	query := fmt.Sprintf("SELECT DISTINCT  database, name FROM system.tables WHERE (match(engine, '%s')) AND (database NOT IN ('system', 'information_schema', 'INFORMATION_SCHEMA') AND name NOT LIKE '.inner%%')", engine)
+	query := fmt.Sprintf("SELECT DISTINCT  database, name FROM system.tables WHERE (match(engine, '%s')) AND (database NOT IN ('system', 'information_schema', 'INFORMATION_SCHEMA') AND name NOT LIKE '.inner%%')", EscapeSQLString(engine))
 	if database != "" {
-		query += fmt.Sprintf(" AND database = '%s'", database)
+		query += fmt.Sprintf(" AND database = '%s'", EscapeSQLString(database))
 	}
 	query += " ORDER BY database"
 	log.Logger.Debugf("query: %s", query)
@@ -404,7 +404,7 @@ func GetTableNames(conn *Conn, database, local, dist, cluster string, exists boo
     (extractAllGroups(engine_full, '(Distributed\\(\')(.*)\',\\s+\'(.*)\',\\s+\'(.*)\'(.*)')[1])[4] AS local
 FROM system.tables
 WHERE match(engine, 'Distributed') AND (database = '%s') AND ((dist = '%s') OR (local = '%s')) AND (cluster = '%s')`,
-			database, dist, local, cluster)
+			EscapeSQLString(database), EscapeSQLString(dist), EscapeSQLString(local), EscapeSQLString(cluster))
 		log.Logger.Debug(query)
 		rows, err := conn.Query(query)
 		if err != nil {

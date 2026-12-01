@@ -1,9 +1,8 @@
 package controller
 
 import (
-	"bytes"
 	"fmt"
-	"html/template"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -22,6 +21,12 @@ const (
 	TITLE_CLICKHOUSE_NODE   string = "ClickHouse Node KPIs"
 	TITLE_ZOOKEEPER_METRICS string = "ZooKeeper KPIs"
 )
+
+var metricHostsPattern = regexp.MustCompile(`\{\{\s*\.hosts\s*\}\}`)
+
+func renderMetric(metric, hosts string) string {
+	return metricHostsPattern.ReplaceAllString(metric, hosts)
+}
 
 type MetricController struct {
 	Controller
@@ -112,21 +117,7 @@ func (controller *MetricController) QueryRange(c *gin.Context) {
 	templHosts := "(" + strings.Join(hosts, "|") + "):.*"
 
 	metric := c.Query("metric")
-	replace := make(map[string]interface{})
-	replace["hosts"] = templHosts
-	t, err := template.New("T1").Parse(metric)
-	if err != nil {
-		controller.wrapfunc(c, model.E_INVALID_PARAMS, err)
-		return
-	}
-	buf := new(bytes.Buffer)
-	err = t.Execute(buf, replace)
-	if err != nil {
-		controller.wrapfunc(c, model.E_INVALID_PARAMS, err)
-		return
-	}
-
-	params.Metric = buf.String()
+	params.Metric = renderMetric(metric, templHosts)
 	log.Logger.Debugf("metric: %s", params.Metric)
 	start, err := strconv.ParseInt(c.Query("start"), 10, 64)
 	if err != nil {

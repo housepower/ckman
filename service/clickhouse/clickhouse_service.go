@@ -184,8 +184,8 @@ func (ck *CkService) CreateDistTblOnLogic(params *model.DistLogicTblParams) erro
 		return err
 	}
 	createSql := fmt.Sprintf("CREATE TABLE IF NOT EXISTS `%s`.`%s%s` ON CLUSTER `%s` AS `%s`.`%s` ENGINE = Distributed(`%s`, `%s`, `%s`, rand())",
-		params.Database, common.ClickHouseDistTableOnLogicPrefix, local, params.ClusterName,
-		params.Database, local, params.LogicCluster, params.Database, local)
+		escapeSQLIdentifier(params.Database), common.ClickHouseDistTableOnLogicPrefix, escapeSQLIdentifier(local), escapeSQLIdentifier(params.ClusterName),
+		escapeSQLIdentifier(params.Database), escapeSQLIdentifier(local), escapeSQLIdentifier(params.LogicCluster), escapeSQLIdentifier(params.Database), escapeSQLIdentifier(local))
 
 	log.Logger.Debug(createSql)
 	if err := ck.Conn.Exec(createSql); err != nil {
@@ -201,7 +201,7 @@ func (ck *CkService) DeleteDistTblOnLogic(params *model.DistLogicTblParams) erro
 		return err
 	}
 	deleteSql := fmt.Sprintf("DROP TABLE IF EXISTS `%s`.`%s%s` ON CLUSTER `%s` SYNC",
-		params.Database, common.ClickHouseDistTableOnLogicPrefix, local, params.ClusterName)
+		escapeSQLIdentifier(params.Database), common.ClickHouseDistTableOnLogicPrefix, escapeSQLIdentifier(local), escapeSQLIdentifier(params.ClusterName))
 	log.Logger.Debug(deleteSql)
 	if err := ck.Conn.Exec(deleteSql); err != nil {
 		return errors.Wrap(err, "")
@@ -220,8 +220,8 @@ func (ck *CkService) DeleteTable(conf *model.CKManClickHouseConfig, params *mode
 		return err
 	}
 	if dist != "" {
-		deleteSql := fmt.Sprintf("DROP TABLE IF EXISTS `%s`.`%s` ON CLUSTER `%s` SYNC", params.DB,
-			dist, params.Cluster)
+		deleteSql := fmt.Sprintf("DROP TABLE IF EXISTS `%s`.`%s` ON CLUSTER `%s` SYNC", escapeSQLIdentifier(params.DB),
+			escapeSQLIdentifier(dist), escapeSQLIdentifier(params.Cluster))
 		log.Logger.Debugf(deleteSql)
 		if err := ck.Conn.Exec(deleteSql); err != nil {
 			return errors.Wrap(err, "")
@@ -229,7 +229,7 @@ func (ck *CkService) DeleteTable(conf *model.CKManClickHouseConfig, params *mode
 	}
 
 	if local != "" {
-		deleteSql := fmt.Sprintf("DROP TABLE IF EXISTS `%s`.`%s` ON CLUSTER `%s` SYNC", params.DB, local, params.Cluster)
+		deleteSql := fmt.Sprintf("DROP TABLE IF EXISTS `%s`.`%s` ON CLUSTER `%s` SYNC", escapeSQLIdentifier(params.DB), escapeSQLIdentifier(local), escapeSQLIdentifier(params.Cluster))
 		log.Logger.Debugf(deleteSql)
 		if err := ck.Conn.Exec(deleteSql); err != nil {
 			return errors.Wrap(err, "")
@@ -414,7 +414,7 @@ func (ck *CkService) AlterTableTTL(req *model.AlterTblsTTLReq) error {
 						if err := ck.Conn.Exec(ttl); err != nil {
 							if common.ExceptionAS(err, common.UNFINISHED) {
 								var create_table_query string
-								query := fmt.Sprintf("select create_table_query from system.tables where database = '%s' and name = '%s'", table.Database, local)
+								query := fmt.Sprintf("select create_table_query from system.tables where database = '%s' and name = '%s'", escapeSQLString(table.Database), escapeSQLString(local))
 								err = ck.Conn.QueryRow(query).Scan(&create_table_query)
 								if err != nil {
 									lastErr = err
@@ -453,7 +453,7 @@ func (ck *CkService) DescTable(params *model.DescCkTableParams) ([]model.CkColum
 		return attrs, errors.Errorf("clickhouse service unavailable")
 	}
 
-	desc := fmt.Sprintf("DESCRIBE TABLE `%s`.`%s`", params.DB, params.Name)
+	desc := fmt.Sprintf("DESCRIBE TABLE `%s`.`%s`", escapeSQLIdentifier(params.DB), escapeSQLIdentifier(params.Name))
 	log.Logger.Debugf(desc)
 	rows, err := ck.Conn.Query(desc)
 	if err != nil {
@@ -622,7 +622,7 @@ func (ck *CkService) FetchSchemerFromOtherNode(host string) error {
 }
 
 func (ck *CkService) ShowCreateTable(tbname, database string) (string, error) {
-	query := fmt.Sprintf("SELECT create_table_query FROM system.tables WHERE database = '%s' AND name = '%s'", database, tbname)
+	query := fmt.Sprintf("SELECT create_table_query FROM system.tables WHERE database = '%s' AND name = '%s'", escapeSQLString(database), escapeSQLString(tbname))
 	value, err := ck.QueryInfo(query)
 	if err != nil {
 		return "", err

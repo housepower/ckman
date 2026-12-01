@@ -3,7 +3,6 @@ package backup
 import (
 	"fmt"
 	"sort"
-	"strings"
 
 	"github.com/housepower/ckman/common"
 	"github.com/housepower/ckman/log"
@@ -69,8 +68,8 @@ func (s *Service) ListTablePartitions(cluster, database, table string) ([]Partit
 		// 本地 system.parts 只含本 shard 的数据，按分区聚合后与 agg 累加
 		query := fmt.Sprintf(
 			"SELECT partition, sum(bytes_on_disk), sum(rows) FROM system.parts WHERE database = '%s' AND `table` = '%s' AND active = 1 GROUP BY partition",
-			strings.ReplaceAll(database, "'", "''"),
-			strings.ReplaceAll(table, "'", "''"),
+			common.EscapeSQLString(database),
+			common.EscapeSQLString(table),
 		)
 		rows, err := conn.Query(query)
 		if err != nil {
@@ -129,7 +128,7 @@ func (s *Service) GetTablePartitionSummary(cluster, database string) ([]TablePar
 	}
 
 	// 1. 查 system.tables 拿 name + partition_key
-	dbEsc := strings.ReplaceAll(database, "'", "''")
+	dbEsc := common.EscapeSQLString(database)
 	q1 := fmt.Sprintf(
 		"SELECT name, partition_key FROM system.tables WHERE database = '%s' AND engine LIKE '%%MergeTree%%' ORDER BY name",
 		dbEsc,

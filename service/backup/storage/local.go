@@ -39,9 +39,9 @@ func (l *Local) Type() string { return model.BACKUP_LOCAL }
 func (l *Local) BackupSQL(database, table, partition, key string) string {
 	var sb strings.Builder
 	if partition != "all" {
-		sb.WriteString(fmt.Sprintf(" PARTITION '%s'", strings.ReplaceAll(partition, "'", "''")))
+		sb.WriteString(fmt.Sprintf(" PARTITION '%s'", common.EscapeSQLString(partition)))
 	}
-	sb.WriteString(fmt.Sprintf(" TO File('%s/%s')", l.cfg.Path, key))
+	sb.WriteString(fmt.Sprintf(" TO File('%s/%s')", common.EscapeSQLString(l.cfg.Path), common.EscapeSQLString(key)))
 	sb.WriteString(backupSettings(l.compression))
 	return sb.String()
 }
@@ -50,9 +50,9 @@ func (l *Local) BackupSQL(database, table, partition, key string) string {
 func (l *Local) RestoreSQL(database, table, partition, key string) string {
 	var sb strings.Builder
 	if partition != "all" {
-		sb.WriteString(fmt.Sprintf(" PARTITION '%s'", strings.ReplaceAll(partition, "'", "''")))
+		sb.WriteString(fmt.Sprintf(" PARTITION '%s'", common.EscapeSQLString(partition)))
 	}
-	sb.WriteString(fmt.Sprintf(" FROM File('%s/%s')", l.cfg.Path, key))
+	sb.WriteString(fmt.Sprintf(" FROM File('%s/%s')", common.EscapeSQLString(l.cfg.Path), common.EscapeSQLString(key)))
 	sb.WriteString(restoreSettings())
 	return sb.String()
 }
