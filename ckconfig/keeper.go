@@ -5,7 +5,6 @@ import (
 
 	"github.com/housepower/ckman/common"
 	"github.com/housepower/ckman/model"
-	"github.com/imdario/mergo"
 )
 
 func keeper_root(ipv6Enable bool, keeperPath string) map[string]interface{} {
@@ -29,7 +28,9 @@ func keeper_server(conf *model.CKManClickHouseConfig, ipv6Enable bool, idx int) 
 	output := keeper_root(ipv6Enable, conf.KeeperConf.Path)
 	output["logger"] = keeper_logger(conf)
 	keeper_server := make(map[string]interface{})
-	mergo.Merge(&keeper_server, conf.KeeperConf.Expert)
+	for key, value := range conf.KeeperConf.Expert {
+		keeper_server[key] = value
+	}
 	keeper_server["tcp_port"] = conf.KeeperConf.TcpPort
 	keeper_server["server_id"] = idx
 	keeper_server["log_storage_path"] = conf.KeeperConf.Path + "clickhouse-keeper/coordination/logs"
@@ -43,7 +44,9 @@ func keeper_server(conf *model.CKManClickHouseConfig, ipv6Enable bool, idx int) 
 // https://github.com/ClickHouse/ClickHouse/blob/master/src/Coordination/CoordinationSettings.h
 func coordination_settings(coordination model.Coordination) map[string]interface{} {
 	output := make(map[string]interface{})
-	mergo.Merge(&output, coordination.Expert)
+	for key, value := range coordination.Expert {
+		output[key] = value
+	}
 	output["operation_timeout_ms"] = coordination.OperationTimeoutMs
 	output["session_timeout_ms"] = coordination.SessionTimeoutMs
 	if coordination.ForceSync {
